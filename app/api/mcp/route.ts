@@ -15,6 +15,7 @@ import { compact, marketStateLabel, money, number, percent, timeAgo } from '@/li
 import { loadPortfolio, summarizeForModel, updateHolding } from '@/lib/portfolio/service';
 import {
   COMMAND_TTL_MINUTES,
+  type DashboardScreen,
   isValidCode,
   latestResearch,
   pushCommand,
@@ -76,6 +77,17 @@ const OFF_SCREEN =
   `"terminal x26"); it switches to this as soon as it is in front, for the next ${COMMAND_TTL_MINUTES} minutes. If that app ` +
   "isn't installed, tell the student to bring the project T3M browser tab to the front, or install the dashboard as an app from Chrome.";
 
+const SCREEN_SENTENCE: Record<DashboardScreen, string> = {
+  none: OFF_SCREEN,
+  current: ON_SCREEN,
+  updating:
+    "The student's project T3M dashboard is on screen and is updating itself to the latest version; it shows this within about 10 seconds.",
+  outdated:
+    'A project T3M dashboard is on screen, but it is an older version that cannot show this. Tell the student to click into the ' +
+    `project T3M (or "terminal x26") window and press Ctrl+R to reload it; it then shows this right away. This only happens once: ` +
+    'newer versions update themselves.',
+};
+
 /**
  * Best effort: the voice answer must not fail because the dashboard link did.
  * Returns `{ dashboard }`, a sentence for the voice agent about what the screen shows, so it
@@ -85,8 +97,8 @@ async function showOnDashboard(command: DashboardCommand): Promise<{ dashboard?:
   const code = linkCode.getStore();
   if (!code) return {};
   try {
-    const { onScreen } = await pushCommand(code, command);
-    return { dashboard: onScreen ? ON_SCREEN : OFF_SCREEN };
+    const { screen } = await pushCommand(code, command);
+    return { dashboard: SCREEN_SENTENCE[screen] };
   } catch (error) {
     console.error('[api/mcp] dashboard link failed', error);
     return {};

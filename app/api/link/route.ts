@@ -1,3 +1,4 @@
+import { APP_BUILD } from '@/lib/build';
 import { isValidCode, latestResearch, pollCommand, recentVoiceExchanges } from '@/lib/portfolio/store';
 
 // Polled by an open dashboard every few seconds (only while the tab is visible, and right away
@@ -17,7 +18,11 @@ export async function GET(request: Request) {
     if (params.get('research') === '1') {
       return Response.json({ research: await latestResearch(code) }, { headers });
     }
-    return Response.json({ message: await pollCommand(code) }, { headers });
+    // `build` lets the dashboard notice a new deploy and reload itself.
+    return Response.json(
+      { message: await pollCommand(code, request.headers.get('x-app-build')), build: APP_BUILD },
+      { headers },
+    );
   } catch (error) {
     console.error('[api/link]', error);
     return Response.json({ message: null, exchanges: [], research: null }, { status: 502 });

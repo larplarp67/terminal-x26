@@ -22,6 +22,9 @@ import { MiniPortfolio, openPopOut, PopOutPortal, useInstallApp, usePopOutSuppor
 import { PortfolioPanel } from './portfolio-panel';
 import { ResearchMini, ResearchPanel } from './research-panel';
 import type { Research } from '@/lib/research/types';
+import { APP_BUILD } from '@/lib/build';
+
+const RELOADED_FOR = 'project-t3m:reloaded-for-build';
 import { TrendChart } from './trend-chart';
 import { BigNumber, ChangePill, Panel, Segmented } from './ui';
 import { readPortfolioCode, usePortfolioCode } from './use-portfolio-code';
@@ -401,6 +404,21 @@ export function Dashboard({
     }
   });
 
+  // After a deploy, reload into the new version (once per version, never mid-answer), so the page
+  // can always show every kind of command VoiceOS sends. A pending command is picked up again
+  // by the reloaded page's first poll.
+  const reloadIfOutdated = useEffectEvent((serverBuild: string | undefined): boolean => {
+    if (!serverBuild || serverBuild === 'unknown' || APP_BUILD === 'unknown' || serverBuild === APP_BUILD || busy) return false;
+    try {
+      if (sessionStorage.getItem(RELOADED_FOR) === serverBuild) return false; // tried already; don't loop
+      sessionStorage.setItem(RELOADED_FOR, serverBuild);
+    } catch {
+      return false;
+    }
+    window.location.reload();
+    return true;
+  });
+
   // Polls while the tab is visible (Chrome also counts a window covered by another app as hidden)
   // or the floating window is open, and right away when the tab comes back, so a command spoken
   // meanwhile shows up then. With the floating window open, its timer drives the polling: the
@@ -415,9 +433,13 @@ export function Dashboard({
       if (polling || (document.visibilityState !== 'visible' && !pip)) return;
       polling = true;
       try {
-        const res = await fetch('/api/link', { headers: { 'x-portfolio-code': code }, cache: 'no-store' });
+        const res = await fetch('/api/link', {
+          headers: { 'x-portfolio-code': code, 'x-app-build': APP_BUILD },
+          cache: 'no-store',
+        });
         if (!res.ok || stopped) return;
-        const { message } = (await res.json()) as { message: LinkMessage | null };
+        const { message, build } = (await res.json()) as { message: LinkMessage | null; build?: string };
+        if (reloadIfOutdated(build)) return;
         const isNew = message && message.id !== lastId;
         // On the first poll, skip a command left over from before this page opened, except recent
         // voice answers and research: opening the dashboard right after asking should show the answer.
