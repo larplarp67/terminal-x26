@@ -136,7 +136,7 @@ app.post('/analyze', async (c) => {
 
   let symbols = findTickers(query);
   // "Now add Apple" -> keep the previous comparison and add the new one.
-  if (/\b(add|also|and)\b/i.test(query) && previous.length) symbols = [...new Set([...previous, ...symbols])];
+  if (/\b(add|also|include|plus)\b/i.test(query) && previous.length) symbols = [...new Set([...previous, ...symbols])];
   if (symbols.length === 0) symbols = previous.length ? previous : ['SHOP', 'LSPD'];
   symbols = symbols.filter((s) => DEMO[s]).slice(0, 4);
 
