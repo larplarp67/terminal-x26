@@ -96,12 +96,6 @@ export function TrendChart({
           onPointerLeave={() => setHover(null)}
         >
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-              </linearGradient>
-            </defs>
             {geo.ticks.map((t) => (
               <line
                 key={t.label}
@@ -114,6 +108,19 @@ export function TrendChart({
                 vectorEffect="non-scaling-stroke"
               />
             ))}
+          </svg>
+          {/* The line and its fill draw in from the left each time a new chart mounts. */}
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            className="chart-reveal absolute inset-0 h-full w-full overflow-visible"
+          >
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
+                <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
             <path d={geo.area} fill={`url(#${gradientId})`} />
             <path
               d={geo.line}
@@ -129,19 +136,19 @@ export function TrendChart({
 
           {hover !== null ? (
             <div
-              className="pointer-events-none absolute inset-y-0 w-px bg-gradient-to-b from-transparent via-silver/40 to-transparent"
+              className="pointer-events-none absolute inset-y-0 w-px bg-gradient-to-b from-transparent via-silver/40 to-transparent transition-[left] duration-200 ease-out motion-reduce:transition-none"
               style={{ left: `${left}%` }}
             />
           ) : null}
 
           <div
-            className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-accent shadow-[0_0_0_6px_rgba(182,165,255,0.18)]"
+            className="fade-in-late pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-accent shadow-[0_0_0_6px_rgba(182,165,255,0.18)] transition-[left,top] duration-200 ease-out motion-reduce:transition-none"
             style={{ left: `${left}%`, top: `${top}%` }}
           />
 
           {hover !== null ? (
             <div
-              className="pointer-events-none absolute z-10 whitespace-nowrap rounded-full bg-foreground px-3 py-1.5 text-center text-background shadow-lg"
+              className="pointer-events-none absolute z-10 whitespace-nowrap rounded-full bg-foreground px-3 py-1.5 text-center text-background shadow-lg transition-[left,top] duration-200 ease-out motion-reduce:transition-none"
               style={{ left: `${Math.min(88, Math.max(12, left))}%`, top: `${top}%`, transform: 'translate(-50%, calc(-100% - 14px))' }}
             >
               <div className="tabular text-xs font-semibold">{money(points[active].close, currency)}</div>

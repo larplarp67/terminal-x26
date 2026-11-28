@@ -1,9 +1,9 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, type CSSProperties } from 'react';
 import { money, number, percent } from '@/lib/format';
 import type { Research, ResearchChart, ResearchMetric, ResearchTicker } from '@/lib/research/types';
-import { BigNumber, ChangePill, Panel } from './ui';
+import { BigNumber, ChangePill, Panel, stagger } from './ui';
 
 // Nick's stock research (src/index.ts → POST /api/analyze), shown when VoiceOS gets a research
 // question: side-by-side numbers, a verdict, strengths and risks, and a reading of each chart.
@@ -59,7 +59,12 @@ function PriceLine({ chart, label }: { chart: ResearchChart; label: string }) {
   const tone = chart.trend === 'uptrend' ? 'text-up' : chart.trend === 'downtrend' ? 'text-down' : 'text-silver';
   return (
     <div role="img" aria-label={label} className={`relative ${tone}`}>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-20 w-full overflow-visible">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        className="chart-reveal h-20 w-full overflow-visible"
+        style={{ '--delay': '450ms' } as CSSProperties}
+      >
         <defs>
           <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
@@ -98,11 +103,21 @@ function PriceLine({ chart, label }: { chart: ResearchChart; label: string }) {
   );
 }
 
-function CompanyCard({ t, winners, compare }: { t: ResearchTicker; winners: Research['winnerByMetric']; compare: boolean }) {
+function CompanyCard({
+  t,
+  winners,
+  compare,
+  index,
+}: {
+  t: ResearchTicker;
+  winners: Research['winnerByMetric'];
+  compare: boolean;
+  index: number;
+}) {
   const note = SOURCE_NOTE[t.dataSource];
   const chart = t.chart;
   return (
-    <article className="min-w-0 rounded-2xl border border-border bg-panel-soft/60 p-4">
+    <article className="rise-in lift min-w-0 rounded-2xl border border-border bg-panel-soft/60 p-4" style={stagger(index + 2)}>
       <header className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-base font-medium">{t.name}</h3>
@@ -140,7 +155,7 @@ function CompanyCard({ t, winners, compare }: { t: ResearchTicker; winners: Rese
               <dt className="text-[10px] leading-tight text-dim">{m.label}</dt>
               <dd className="mt-0.5 text-sm tabular-nums">
                 {m.show(t)}
-                {best ? <span className="ml-1 text-[10px] text-accent">best</span> : null}
+                {best ? <span className="pop-in ml-1 text-[10px] text-accent">best</span> : null}
               </dd>
             </div>
           );
@@ -213,13 +228,14 @@ export function ResearchPanel({ research, onClose }: { research: Research; onClo
         </button>
       }
     >
-      <div key={research.id} className="panel-in space-y-5">
-        <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-[15px] leading-relaxed">
+      {/* Keyed by research id, so a new question replays the entrance. */}
+      <div key={research.id} className="space-y-5">
+        <p className="rise-in rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-[15px] leading-relaxed">
           {research.message ?? research.verdict}
         </p>
 
         {research.guidance.length ? (
-          <ul className="space-y-1.5 text-sm text-muted">
+          <ul className="rise-in space-y-1.5 text-sm text-muted" style={stagger(1)}>
             {research.guidance.map((g, i) => (
               <li key={g} className={i === 0 ? 'text-foreground' : 'pl-4'}>
                 {i === 0 ? g : `• ${g}`}
@@ -230,8 +246,8 @@ export function ResearchPanel({ research, onClose }: { research: Research; onClo
 
         {research.tickers.length ? (
           <div className={`grid gap-4 ${compare ? '@2xl:grid-cols-2' : ''}`}>
-            {research.tickers.map((t) => (
-              <CompanyCard key={t.symbol} t={t} winners={research.winnerByMetric} compare={compare} />
+            {research.tickers.map((t, i) => (
+              <CompanyCard key={t.symbol} t={t} winners={research.winnerByMetric} compare={compare} index={i} />
             ))}
           </div>
         ) : null}

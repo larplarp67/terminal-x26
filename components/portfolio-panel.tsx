@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react
 import type { Holding, PortfolioPerformance, PortfolioRange } from '@/lib/portfolio/types';
 import { money, percent, rangeLabel } from '@/lib/format';
 import { TrendChart } from './trend-chart';
-import { BigNumber, ChangePill, Panel, Segmented } from './ui';
+import { BigNumber, ChangePill, Panel, Segmented, stagger } from './ui';
 import { setPortfolioCode } from './use-portfolio-code';
 
 export type PortfolioResponse = { holdings: Holding[]; performance: PortfolioPerformance | null };
@@ -143,8 +143,8 @@ export function PortfolioPanel({
           </div>
 
           <ul className="mt-6 divide-y divide-border">
-            {perf.holdings.map((h) => (
-              <li key={h.symbol} className="flex items-center gap-3 py-3">
+            {perf.holdings.map((h, i) => (
+              <li key={h.symbol} className="rise-in flex items-center gap-3 py-3" style={stagger(i)}>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
                     <span className="font-medium tracking-wide">{h.symbol}</span>

@@ -58,11 +58,81 @@ body {
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
 
-/* Soft cabin-lighting glow at the page edges. */
-.ambient-glow {
-  background:
-    radial-gradient(900px 520px at 88% -12%, rgba(157, 136, 255, 0.11), transparent 65%),
-    radial-gradient(700px 420px at -8% 108%, rgba(213, 242, 107, 0.045), transparent 70%);
+/* Animated background: soft glows drifting slowly behind a faint grid that pans diagonally.
+   Only transforms animate, so it stays on the GPU and costs almost nothing. */
+.ambient-blob {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+}
+.ambient-blob-1 {
+  top: -300px;
+  right: -220px;
+  width: 980px;
+  height: 680px;
+  background: radial-gradient(closest-side, rgba(157, 136, 255, 0.17), transparent);
+  animation: drift-a 36s ease-in-out infinite alternate;
+}
+.ambient-blob-2 {
+  bottom: -280px;
+  left: -240px;
+  width: 820px;
+  height: 560px;
+  background: radial-gradient(closest-side, rgba(213, 242, 107, 0.065), transparent);
+  animation: drift-b 44s ease-in-out infinite alternate;
+}
+.ambient-blob-3 {
+  top: 28%;
+  left: 30%;
+  width: 700px;
+  height: 700px;
+  background: radial-gradient(closest-side, rgba(255, 111, 142, 0.05), transparent);
+  animation: drift-c 52s ease-in-out infinite alternate;
+}
+@keyframes drift-a {
+  50% {
+    transform: translate3d(-160px, 110px, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-60px, 220px, 0) scale(0.94);
+  }
+}
+@keyframes drift-b {
+  50% {
+    transform: translate3d(180px, -90px, 0) scale(1.15);
+  }
+  100% {
+    transform: translate3d(320px, -40px, 0) scale(1);
+  }
+}
+@keyframes drift-c {
+  50% {
+    transform: translate3d(-220px, -140px, 0) scale(0.85);
+  }
+  100% {
+    transform: translate3d(160px, -60px, 0) scale(1.1);
+  }
+}
+
+/* The grid is faded toward the edges by a still mask, and pans one cell per loop so it never jumps. */
+.ambient-grid-mask {
+  position: absolute;
+  inset: 0;
+  mask-image: radial-gradient(ellipse 75% 65% at 55% 30%, #000 15%, transparent 75%);
+}
+.ambient-grid {
+  position: absolute;
+  inset: -56px;
+  background-image:
+    linear-gradient(rgba(199, 201, 209, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(199, 201, 209, 0.05) 1px, transparent 1px);
+  background-size: 56px 56px;
+  animation: grid-pan 22s linear infinite;
+}
+@keyframes grid-pan {
+  to {
+    transform: translate3d(56px, 56px, 0);
+  }
 }
 
 ::selection {
@@ -138,25 +208,146 @@ body {
   mask: radial-gradient(circle, transparent 62%, #000 63%);
 }
 
+/* ---------- Motion ----------
+   Entrances use `backwards` fill: the element waits hidden during its delay, then the
+   animation lets go of it, so hover effects and layout work normally afterwards. */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes panel-in {
   from {
-    opacity: 0.35;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    opacity: 0;
+    transform: translateY(6px);
   }
 }
+/* Content swapped inside a panel (new chart period, new headlines). */
 .panel-in {
-  animation: panel-in 420ms ease-out;
+  animation: panel-in 460ms var(--ease-out);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+}
+/* Entrance for cards and list rows; `stagger(i)` sets --i so siblings follow one another. */
+.rise-in {
+  animation: rise-in 640ms var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+
+/* Page sections rise in one after another on load, and a section added later (research) rises in too. */
+.stagger-children > * {
+  animation: rise-in 700ms var(--ease-out) backwards;
+  animation-delay: calc(var(--base, 0ms) + var(--n, 0) * 80ms);
+}
+.stagger-children > :nth-child(2) { --n: 1; }
+.stagger-children > :nth-child(3) { --n: 2; }
+.stagger-children > :nth-child(4) { --n: 3; }
+.stagger-children > :nth-child(5) { --n: 4; }
+.stagger-children > :nth-child(n + 6) { --n: 5; }
+
+@keyframes chart-reveal {
+  from {
+    clip-path: inset(-30% 100% -30% 0);
+  }
+  to {
+    clip-path: inset(-30% -4% -30% -4%);
+  }
+}
+/* Draws a chart from left to right. */
+.chart-reveal {
+  animation: chart-reveal 1200ms var(--ease-out) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.fade-in-late {
+  animation: fade-in 500ms ease-out 900ms backwards;
+}
+
+@keyframes grow-up {
+  from {
+    transform: scaleY(0);
+  }
+}
+/* Bars grow from the bottom. */
+.grow-up {
+  transform-origin: bottom;
+  animation: grow-up 800ms var(--ease-out) backwards;
+  animation-delay: calc(120ms + var(--i, 0) * 55ms);
+}
+
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+.grow-x {
+  transform-origin: left;
+  animation: grow-x 900ms var(--ease-out) 200ms backwards;
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  70% {
+    transform: scale(1.12);
+  }
+}
+.pop-in {
+  display: inline-block;
+  animation: pop-in 460ms var(--ease-out) 650ms backwards;
+}
+
+/* The idle voice orb breathes slowly. */
+@keyframes breathe {
+  50% {
+    transform: scale(1.04);
+    filter: brightness(1.1);
+  }
+}
+.orb-breathe {
+  animation: breathe 4.5s ease-in-out infinite;
+}
+
+/* Cards that lift a little under the pointer. */
+.lift {
+  transition:
+    transform 260ms var(--ease-out),
+    border-color 260ms ease;
+}
+.lift:hover {
+  transform: translateY(-3px);
+  border-color: #34343d;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .listening-ring,
   .thinking-ring,
-  .panel-in {
+  .panel-in,
+  .rise-in,
+  .stagger-children > *,
+  .chart-reveal,
+  .fade-in-late,
+  .grow-up,
+  .grow-x,
+  .pop-in,
+  .orb-breathe,
+  .ambient-blob,
+  .ambient-grid {
     animation: none;
+  }
+  .lift:hover {
+    transform: none;
   }
 }
 

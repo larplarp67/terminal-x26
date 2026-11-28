@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { percent } from '@/lib/format';
 
 export function Panel({
@@ -81,23 +81,10 @@ export function ChangePill({ value, className = '' }: { value: number | null; cl
   );
 }
 
-const intFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+export { BigNumber } from './big-number';
 
-/** Large light numeral with dimmed decimals, e.g. 7,297.49 */
-export function BigNumber({ value, prefix = '', className = '' }: { value: number | null; prefix?: string; className?: string }) {
-  if (value == null) return <span className={`text-dim ${className}`}>—</span>;
-  const fixed = Math.abs(value).toFixed(2);
-  const [, decimals] = fixed.split('.');
-  const whole = intFmt.format(Math.trunc(Math.abs(value)));
-  return (
-    <span className={`tabular font-light tracking-tight ${className}`}>
-      {value < 0 ? '−' : ''}
-      {prefix}
-      {whole}
-      <span className="text-dim">.{decimals}</span>
-    </span>
-  );
-}
+/** Style for the i-th of several `rise-in` / `grow-up` siblings, so they enter one after another. */
+export const stagger = (i: number) => ({ '--i': i }) as CSSProperties;
 
 export const Icons = {
   grid: (

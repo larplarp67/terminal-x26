@@ -18,7 +18,14 @@ const RAIL_LINKS = [
 export default function Home() {
   return (
     <div className="relative mx-auto flex w-full max-w-[1520px] flex-1 gap-4 p-3 sm:p-4">
-      <div aria-hidden className="ambient-glow pointer-events-none fixed inset-0 -z-10" />
+      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className="ambient-grid-mask">
+          <div className="ambient-grid" />
+        </div>
+        <div className="ambient-blob ambient-blob-1" />
+        <div className="ambient-blob ambient-blob-2" />
+        <div className="ambient-blob ambient-blob-3" />
+      </div>
 
       <nav
         aria-label="Sections"
@@ -33,7 +40,7 @@ export default function Home() {
             href={link.href}
             title={link.label}
             aria-label={link.label}
-            className="grid size-11 place-items-center rounded-2xl text-dim transition-colors hover:bg-panel-soft hover:text-foreground"
+            className="grid size-11 place-items-center rounded-2xl text-dim transition-[color,background-color,transform] duration-200 hover:scale-105 hover:bg-panel-soft hover:text-foreground active:scale-95"
           >
             {link.icon}
           </a>

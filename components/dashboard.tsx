@@ -2,7 +2,7 @@
 
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { MarketAgentUIMessage } from '@/lib/agent/market-agent';
 import type {
   HistoryRange,
@@ -494,7 +494,7 @@ export function Dashboard({
 
   return (
     <>
-      <header className="flex flex-wrap items-end justify-between gap-4 px-1 pb-5 pt-1">
+      <header className="rise-in flex flex-wrap items-end justify-between gap-4 px-1 pb-5 pt-1">
         <div>
           <div className="text-[12px] font-light uppercase tracking-[0.42em] text-silver">Project T3M</div>
           <h1 className="mt-2 text-2xl font-extralight tracking-tight sm:text-[2rem]">
@@ -622,7 +622,10 @@ export function Dashboard({
       ) : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,390px)]">
-        <aside className="space-y-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:self-start">
+        <aside
+          className="stagger-children space-y-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:self-start"
+          style={{ '--base': '120ms' } as CSSProperties}
+        >
           <AssistantPanel
             question={current?.question ?? null}
             answer={current?.answer ?? null}
@@ -642,7 +645,7 @@ export function Dashboard({
           />
         </aside>
 
-        <main className="@container min-w-0 space-y-4 lg:col-start-1 lg:row-start-1">
+        <main className="@container stagger-children min-w-0 space-y-4 lg:col-start-1 lg:row-start-1">
           {research ? <ResearchPanel research={research} onClose={() => setResearch(null)} /> : null}
 
           <section id="overview" className="scroll-mt-6 space-y-3 rounded-[22px]">

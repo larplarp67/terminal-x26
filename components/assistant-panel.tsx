@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import type { MarketAgentUIMessage } from '@/lib/agent/market-agent';
 import { displayChatError } from '@/lib/agent/chat-errors';
 import { AnswerText } from './panels';
-import { Icons } from './ui';
+import { Icons, stagger } from './ui';
 import { stopSpeaking, useRecognitionSupported, useSpeakAnswers, useSpeechRecognition } from './use-speech';
 
 const SUGGESTIONS = [
@@ -133,7 +133,7 @@ export function AssistantPanel({
       </div>
 
       <div className="relative mt-6 flex flex-col items-center text-center">
-        <div className="relative size-28">
+        <div className={`relative size-28 ${mic.listening || thinking ? '' : 'orb-breathe'}`}>
           {thinking ? <div aria-hidden className="thinking-ring absolute -inset-2 rounded-full" /> : null}
           <button
             type="button"
@@ -155,7 +155,7 @@ export function AssistantPanel({
       </div>
 
       {question ? (
-        <div className="relative mt-6 border-t border-border pt-5">
+        <div key={question} className="rise-in relative mt-6 border-t border-border pt-5">
           <p className="mb-3 text-sm text-muted">
             <span className="text-dim">You asked </span>“{question}”
           </p>
@@ -164,7 +164,7 @@ export function AssistantPanel({
               {steps.map((s) => (
                 <li
                   key={s.id}
-                  className={`inline-flex items-center gap-1.5 rounded-full bg-panel-soft px-2.5 py-1 text-[11px] ${
+                  className={`rise-in inline-flex items-center gap-1.5 rounded-full bg-panel-soft px-2.5 py-1 text-[11px] ${
                     s.state === 'failed' ? 'text-down' : 'text-muted'
                   }`}
                 >
@@ -179,7 +179,7 @@ export function AssistantPanel({
             </ul>
           ) : null}
           {text ? (
-            <div aria-live={isLatest ? 'polite' : undefined} className="max-h-[42vh] overflow-y-auto pr-1 scroll-thin">
+            <div aria-live={isLatest ? 'polite' : undefined} className="panel-in max-h-[42vh] overflow-y-auto pr-1 scroll-thin">
               <AnswerText text={text} />
             </div>
           ) : thinking ? (
@@ -203,12 +203,13 @@ export function AssistantPanel({
         <div className="relative mt-6">
           <div className="eyebrow mb-3 text-center">Try asking</div>
           <div className="flex flex-wrap justify-center gap-2">
-            {SUGGESTIONS.map((s) => (
+            {SUGGESTIONS.map((s, i) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => onAsk(s)}
-                className="rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground"
+                style={stagger(i + 2)}
+                className="rise-in rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground"
               >
                 {s}
               </button>

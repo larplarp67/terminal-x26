@@ -3,7 +3,7 @@
 import { Fragment, type ReactNode } from 'react';
 import type { IndexQuote, MoverKind, NewsItem, Quote } from '@/lib/market/types';
 import { assetType, compact, money, percent, timeAgo } from '@/lib/format';
-import { BigNumber, ChangePill } from './ui';
+import { BigNumber, ChangePill, stagger } from './ui';
 import { useIsClient } from './use-is-client';
 
 // ---------- Index tiles ----------
@@ -17,8 +17,8 @@ export function IndexTiles({ indices }: { indices: IndexQuote[] }) {
   }
   return (
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {tiles.map((q) => (
-        <div key={q.symbol} className="panel panel-in flex flex-col gap-3 p-4 sm:p-5" title={q.about}>
+      {tiles.map((q, i) => (
+        <div key={q.symbol} className="panel rise-in lift flex flex-col gap-3 p-4 sm:p-5" style={stagger(i)} title={q.about}>
           <div className="flex items-center justify-between gap-2">
             <span className="eyebrow truncate">{q.label}</span>
             <ChangePill value={q.changePercent} />
@@ -52,7 +52,7 @@ export function MoversBars({ kind, quotes }: { kind: MoverKind; quotes: Quote[] 
   return (
     <div>
       <div className="flex h-52 items-end gap-2 sm:gap-3">
-        {items.map((q) => {
+        {items.map((q, i) => {
           const pct = max > 0 ? Math.max(6, (valueOf(q) / max) * 100) : 6;
           return (
             <div key={q.symbol} className="flex h-full min-w-0 flex-1 flex-col items-center gap-2" title={q.name}>
@@ -60,7 +60,10 @@ export function MoversBars({ kind, quotes }: { kind: MoverKind; quotes: Quote[] 
                 {kind === 'most_active' ? compact(q.volume) : percent(q.changePercent)}
               </span>
               <div className="relative w-full max-w-11 flex-1 overflow-hidden rounded-full bg-panel-soft">
-                <div className={`absolute inset-x-0 bottom-0 rounded-full ${fill}`} style={{ height: `${pct}%` }} />
+                <div
+                  className={`grow-up absolute inset-x-0 bottom-0 rounded-full transition-[height] duration-700 ease-out ${fill}`}
+                  style={{ height: `${pct}%`, ...stagger(i) }}
+                />
               </div>
               <span className="w-full truncate text-center text-[11px] font-medium text-silver">{q.symbol}</span>
             </div>
@@ -93,9 +96,9 @@ function RangeBar({ low, high, value }: { low: number | null; high: number | nul
         <span>high {high.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
       </div>
       <div className="relative h-1 rounded-full bg-panel-raised">
-        <div className="absolute inset-y-0 left-0 rounded-full bg-accent/40" style={{ width: `${pos}%` }} />
+        <div className="grow-x absolute inset-y-0 left-0 rounded-full bg-accent/40" style={{ width: `${pos}%` }} />
         <div
-          className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent"
+          className="fade-in-late absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent"
           style={{ left: `${pos}%` }}
         />
       </div>
@@ -115,8 +118,8 @@ export function QuoteList({ quotes }: { quotes: Quote[] }) {
   if (quotes.length === 0) return <p className="py-6 text-sm text-muted">No prices found for that.</p>;
   return (
     <ul className="divide-y divide-border">
-      {quotes.map((q) => (
-        <li key={q.symbol} className="space-y-3 py-4 first:pt-0 last:pb-0">
+      {quotes.map((q, i) => (
+        <li key={q.symbol} className="rise-in space-y-3 py-4 first:pt-0 last:pb-0" style={stagger(i)}>
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -167,8 +170,8 @@ export function NewsList({ items }: { items: NewsItem[] }) {
   if (items.length === 0) return <p className="py-6 text-sm text-muted">No recent headlines.</p>;
   return (
     <ul className="divide-y divide-border">
-      {items.map((n) => (
-        <li key={n.url} className="py-3 first:pt-0 last:pb-0">
+      {items.map((n, i) => (
+        <li key={n.url} className="rise-in py-3 first:pt-0 last:pb-0" style={stagger(i)}>
           <a
             href={n.url}
             target="_blank"
@@ -191,8 +194,8 @@ export function TrendingList({ quotes }: { quotes: Quote[] }) {
   if (quotes.length === 0) return <p className="py-6 text-sm text-muted">Nothing is trending right now.</p>;
   return (
     <ul className="divide-y divide-border">
-      {quotes.map((q) => (
-        <li key={q.symbol} className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+      {quotes.map((q, i) => (
+        <li key={q.symbol} className="rise-in flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0" style={stagger(i)}>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="font-medium tracking-wide">{q.symbol}</span>
@@ -238,7 +241,7 @@ export function RecentQuestions({
           {shown.map((q) => {
             const isSelected = q.i === selected;
             return (
-              <li key={q.i}>
+              <li key={q.i} className="rise-in">
                 <button
                   type="button"
                   onClick={() => onSelect(q.i)}
@@ -246,8 +249,8 @@ export function RecentQuestions({
                   className="group relative flex w-full items-start gap-3 rounded-xl py-1.5 pr-2 text-left"
                 >
                   <span
-                    className={`relative mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-panel ${
-                      isSelected ? 'bg-accent' : 'bg-panel-raised group-hover:bg-silver'
+                    className={`relative mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-panel transition-[background-color,transform] duration-300 ${
+                      isSelected ? 'scale-125 bg-accent shadow-[0_0_10px_var(--accent)]' : 'bg-panel-raised group-hover:bg-silver'
                     }`}
                   />
                   <span className="min-w-0 flex-1">
