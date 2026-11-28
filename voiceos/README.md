@@ -6,6 +6,7 @@ A VoiceOS plugin that answers market questions with live data from the terminal-
 | --- | --- | --- |
 | "How is the market today?" | Indexes, market status, latest headlines | Refreshes indexes and headlines, scrolls to them |
 | "Pull up my portfolio" | Total value, today / past month / past year, holdings | Scrolls to My portfolio with 1W/1M/3M/1Y stats |
+| "Add 3 shares of Apple to my portfolio" / "I sold 1 Nvidia" / "Remove Tesla" | What changed, then the updated portfolio | Updates My portfolio |
 | "How is Tesla doing today?" | Price, 52-week range, market cap | Shows the quote |
 | "How has Apple done this year?" | Line chart and change | Switches the trend chart |
 | "What are today's biggest losers?" | List | Switches the movers panel |
@@ -26,7 +27,7 @@ VoiceOS's own AI picks a tool and speaks the answer. The web app's AI assistant 
 ## Install (VoiceOS desktop app)
 
 1. In VoiceOS: **Apps → App Store → Custom → Build anything → Create**.
-2. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says "Terminal X26 connected, 7 actions are ready" and lists it under **My Apps**.
+2. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says "Terminal X26 connected, 8 actions are ready" and lists it under **My Apps**.
 3. Open the dashboard at https://terminal-x26.vercel.app → **My portfolio** → **Connect VoiceOS or another device** → **Copy for VoiceOS**. This copies `Bearer <your link code>`.
 4. In VoiceOS: **My Apps → Terminal X26 → Edit**, paste into **Authorization (optional)**, and **Save**.
 5. Keep the dashboard open in your browser, hold your Agent Mode shortcut and say "Pull up my portfolio".

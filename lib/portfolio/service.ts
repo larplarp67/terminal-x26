@@ -30,33 +30,46 @@ async function resolve(input: string): Promise<{ symbol: string; name: string } 
 }
 
 export type SetHoldingResult =
-  | ({ ok: true; symbol: string; name: string; shares: number } & PortfolioState)
+  | ({ ok: true; symbol: string; name: string; shares: number; previousShares: number } & PortfolioState)
   | { ok: false; error: string };
 
 /** Set how many shares of one symbol the portfolio tracks. 0 removes it. */
-export async function setHolding(
+export function setHolding(code: string, symbolOrName: string, shares: number, options: { includeSeries?: boolean } = {}) {
+  return updateHolding(code, symbolOrName, () => shares, options);
+}
+
+/**
+ * Change one holding. `nextShares` gets the shares held now (0 if none) and returns the new
+ * total, or an error message. A total of 0 removes the holding.
+ */
+export async function updateHolding(
   code: string,
   symbolOrName: string,
-  shares: number,
+  nextShares: (current: number, symbol: string) => number | { error: string },
   { includeSeries = false } = {},
 ): Promise<SetHoldingResult> {
-  if (!Number.isFinite(shares) || shares < 0 || shares > 1e9) {
-    return { ok: false, error: 'Shares must be a number from 0 up.' };
-  }
   const holdings = await readHoldings(code);
   const upper = symbolOrName.trim().toUpperCase();
   const existing = holdings.find((h) => h.symbol === upper);
   const resolved = existing ? { symbol: existing.symbol, name: existing.symbol } : await resolve(symbolOrName);
   if (!resolved) return { ok: false, error: `Couldn’t find a stock or fund called “${symbolOrName.trim()}”.` };
 
+  const previousShares = holdings.find((h) => h.symbol === resolved.symbol)?.shares ?? 0;
+  const result = nextShares(previousShares, resolved.symbol);
+  if (typeof result !== 'number') return { ok: false, error: result.error };
+  if (!Number.isFinite(result) || result < 0 || result > 1e9) {
+    return { ok: false, error: 'Shares must be a number from 0 up.' };
+  }
+  const shares = Math.round(result * 1e6) / 1e6;
+
   const next = holdings.filter((h) => h.symbol !== resolved.symbol);
-  if (shares > 0) next.push({ symbol: resolved.symbol, shares: Math.round(shares * 1e6) / 1e6 });
+  if (shares > 0) next.push({ symbol: resolved.symbol, shares });
   if (next.length > MAX_HOLDINGS) return { ok: false, error: `A portfolio can track up to ${MAX_HOLDINGS} holdings.` };
 
   await writeHoldings(code, next);
   const performance = next.length ? await getPortfolioPerformance(next, { includeSeries }) : null;
   const name = performance?.holdings.find((h) => h.symbol === resolved.symbol)?.name ?? resolved.name;
-  return { ok: true, symbol: resolved.symbol, name, shares, holdings: next, performance };
+  return { ok: true, symbol: resolved.symbol, name, shares, previousShares, holdings: next, performance };
 }
 
 /** Compact version for an AI model: no daily series, rounded numbers. */

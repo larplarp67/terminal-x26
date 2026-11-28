@@ -54,6 +54,21 @@
       "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
     },
     {
+      "name": "update_portfolio",
+      "title": "Add to or change my portfolio",
+      "description": "Add, remove or change a holding in the student's terminal-x26 portfolio. It only records what they own; nothing is bought or sold. Use for 'add 3 shares of Apple to my portfolio', 'I bought 2 more VOO', 'I sold 1 share of Nvidia', 'remove Tesla from my portfolio', 'set my Microsoft to 5 shares'. Afterwards the dashboard shows the updated portfolio.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Ticker or name, e.g. AAPL, Apple, VOO, Vanguard S&P 500, BTC-USD" },
+          "action": { "type": "string", "enum": ["add", "remove", "set"], "default": "add", "description": "add: more shares; remove: fewer shares, or the whole holding when shares is left out; set: exact total" },
+          "shares": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000000, "description": "Number of shares (fractions allowed)" }
+        },
+        "required": ["symbol"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "stock_quote",
       "title": "Look up a stock or fund",
       "description": "Live price and key facts for one stock, ETF, mutual fund, index or crypto. Accepts a ticker (AAPL, VOO, BTC-USD) or a name (Apple, Vanguard S&P 500).",

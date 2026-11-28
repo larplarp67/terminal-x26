@@ -12,10 +12,10 @@ import {
 } from '@/lib/market';
 import type { Quote } from '@/lib/market/types';
 import { compact, marketStateLabel, money, number, percent, timeAgo } from '@/lib/format';
-import { loadPortfolio, summarizeForModel } from '@/lib/portfolio/service';
+import { loadPortfolio, summarizeForModel, updateHolding } from '@/lib/portfolio/service';
 import { isValidCode, pushCommand } from '@/lib/portfolio/store';
-import type { DashboardCommand } from '@/lib/portfolio/types';
-import { clip, delta, glanceResult, toneOf } from '@/lib/voiceos/glance';
+import type { DashboardCommand, PortfolioPerformance } from '@/lib/portfolio/types';
+import { clip, delta, glanceResult, toneOf, type GlanceBlock } from '@/lib/voiceos/glance';
 
 // Market data and the student's portfolio over MCP (Streamable HTTP). VoiceOS connects here
 // directly (Apps → Custom → paste this URL) with "Authorization: Bearer <link code>", or via
@@ -26,6 +26,39 @@ import { clip, delta, glanceResult, toneOf } from '@/lib/voiceos/glance';
 // show the same thing (see /api/link), so "pull up my portfolio" changes the screen too.
 
 const linkCode = new AsyncLocalStorage<string | null>();
+
+const NOT_LINKED =
+  'No dashboard is linked. Open the terminal-x26 dashboard, press My portfolio → Connect VoiceOS → Copy for VoiceOS, then in VoiceOS open Apps → Custom → Terminal X26 → Edit and paste it into Authorization.';
+
+/** Glance card: total, today / past month / past year, and the first holdings. */
+function portfolioCard(title: string, p: PortfolioPerformance): GlanceBlock[] {
+  const byRange = Object.fromEntries(p.periods.map((x) => [x.range, x]));
+  const stat = (label: string, change: number | null, pct: number | null) => ({
+    label,
+    value: clip(money(change), 20),
+    delta: delta(pct),
+    tone: toneOf(change),
+  });
+  return [
+    { type: 'header', icon: 'star', title: clip(title, 60), trailing: clip(money(p.totalValue), 40) },
+    {
+      type: 'stats',
+      items: [
+        stat('Today', p.dayChange, p.dayChangePercent),
+        stat('Past month', byRange['1m'].change, byRange['1m'].changePercent),
+        stat('Past year', byRange['1y'].change, byRange['1y'].changePercent),
+      ],
+    },
+    {
+      type: 'list',
+      rows: p.holdings.slice(0, 6).map((h) => ({
+        title: clip(h.symbol, 60),
+        subtitle: clip(`${h.shares} × ${money(h.price, h.currency)}`, 72),
+        trailing: clip(`${money(h.value, h.currency)} ${delta(h.dayChangePercent) ?? ''}`, 24),
+      })),
+    },
+  ];
+}
 
 /** Best effort: the voice answer must not fail because the dashboard link did. */
 async function showOnDashboard(command: DashboardCommand) {
@@ -278,9 +311,7 @@ const handler = createMcpHandler(
       async () => {
         const code = linkCode.getStore();
         if (!code) {
-          const error =
-            'No dashboard is linked. Open the terminal-x26 dashboard, press My portfolio → Connect VoiceOS → Copy for VoiceOS, then in VoiceOS open Apps → Custom → Terminal X26 → Edit and paste it into Authorization.';
-          return glanceResult({ error, note: NOTE }, [{ type: 'header', icon: 'star', title: 'Link your dashboard first' }]);
+          return glanceResult({ error: NOT_LINKED, note: NOTE }, [{ type: 'header', icon: 'star', title: 'Link your dashboard first' }]);
         }
         const [state] = await Promise.all([loadPortfolio(code), showOnDashboard({ kind: 'portfolio' })]);
         const summary = summarizeForModel(state);
@@ -290,26 +321,66 @@ const handler = createMcpHandler(
             { type: 'header', icon: 'star', title: 'Your portfolio is empty' },
           ]);
         }
-        const byRange = Object.fromEntries(p.periods.map((x) => [x.range, x]));
-        return glanceResult({ ...summary, guidance: NOTE }, [
-          { type: 'header', icon: 'star', title: 'My portfolio', trailing: clip(money(p.totalValue), 40) },
-          {
-            type: 'stats',
-            items: [
-              { label: 'Today', value: clip(money(p.dayChange), 20), delta: delta(p.dayChangePercent), tone: toneOf(p.dayChange) },
-              { label: 'Past month', value: clip(money(byRange['1m'].change), 20), delta: delta(byRange['1m'].changePercent), tone: toneOf(byRange['1m'].change) },
-              { label: 'Past year', value: clip(money(byRange['1y'].change), 20), delta: delta(byRange['1y'].changePercent), tone: toneOf(byRange['1y'].change) },
-            ],
-          },
-          {
-            type: 'list',
-            rows: p.holdings.slice(0, 6).map((h) => ({
-              title: clip(h.symbol, 60),
-              subtitle: clip(`${h.shares} × ${money(h.price, h.currency)}`, 72),
-              trailing: clip(`${money(h.value, h.currency)} ${delta(h.dayChangePercent) ?? ''}`, 24),
-            })),
-          },
-        ]);
+        return glanceResult({ ...summary, guidance: NOTE }, portfolioCard('My portfolio', p));
+      },
+    );
+
+    server.registerTool(
+      'update_portfolio',
+      {
+        title: 'Add to or change my portfolio',
+        description:
+          "Add, remove or change a holding in the student's terminal-x26 portfolio. It only records what they own; nothing is bought " +
+          "or sold. Use for 'add 3 shares of Apple to my portfolio', 'I bought 2 more VOO', 'I sold 1 share of Nvidia', 'remove Tesla " +
+          "from my portfolio', 'set my Microsoft to 5 shares'. Afterwards the dashboard shows the updated portfolio.",
+        inputSchema: z.object({
+          symbol: z.string().min(1).max(60).describe('Ticker or name, e.g. AAPL, Apple, VOO, Vanguard S&P 500, BTC-USD'),
+          action: z
+            .enum(['add', 'remove', 'set'])
+            .default('add')
+            .describe('add: more shares; remove: fewer shares, or the whole holding when shares is left out; set: exact total'),
+          shares: z.number().positive().max(1e9).optional().describe('Number of shares (fractions allowed)'),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      async ({ symbol, action, shares }) => {
+        const code = linkCode.getStore();
+        if (!code) {
+          return glanceResult({ error: NOT_LINKED, note: NOTE }, [{ type: 'header', icon: 'star', title: 'Link your dashboard first' }]);
+        }
+        if (action !== 'remove' && shares == null) {
+          const error = `How many shares of ${symbol}? Ask the student, then call again with shares.`;
+          return glanceResult({ error }, [{ type: 'header', icon: 'star', title: 'How many shares?' }]);
+        }
+        const result = await updateHolding(code, symbol, (current, sym) => {
+          if (action === 'add') return current + shares!;
+          if (action === 'set') return shares!;
+          if (current === 0) return { error: `${sym} isn't in the portfolio.` };
+          if (shares == null) return 0;
+          if (shares > current) return { error: `The portfolio only has ${number(current)} shares of ${sym}.` };
+          return current - shares;
+        });
+        if (!result.ok) {
+          return glanceResult({ error: result.error }, [{ type: 'header', icon: 'star', title: clip(result.error, 60) }]);
+        }
+        await showOnDashboard({ kind: 'portfolio' });
+
+        const change = result.shares - result.previousShares;
+        const did =
+          result.shares === 0
+            ? `Removed ${result.symbol}`
+            : action === 'set'
+              ? `Set ${result.symbol} to ${number(result.shares)} shares`
+              : change >= 0
+                ? `Added ${number(change)} ${result.symbol}`
+                : `Removed ${number(-change)} ${result.symbol}`;
+        const summary = {
+          done: `${did}. ${result.symbol} is now ${number(result.shares)} shares (was ${number(result.previousShares)}).`,
+          ...summarizeForModel(result),
+        };
+        const p = result.performance;
+        const title = result.shares === 0 || action === 'set' ? did : `${did} · ${number(result.shares)} shares`;
+        return glanceResult(summary, p ? portfolioCard(title, p) : [{ type: 'header', icon: 'star', title: clip(title, 60) }]);
       },
     );
   },
