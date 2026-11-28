@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import type { PortfolioResponse } from './portfolio-panel';
 import { money } from '@/lib/format';
 import { BigNumber, ChangePill } from './ui';
+import { INSTALL_CHANGE_EVENT } from '@/lib/install-app';
 
 // The floating mini dashboard: Chrome's Document Picture-in-Picture window stays on top of every
 // other window, so what VoiceOS pulls up stays visible while the student works elsewhere.
@@ -117,30 +118,47 @@ export function MiniPortfolio({ code, refreshKey }: { code: string | null; refre
 }
 
 type InstallPromptEvent = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
+type InstallWindow = Window & { __x26Install?: { prompt: InstallPromptEvent | null; installed: boolean } };
+
+// The prompt is captured by INSTALL_CAPTURE_SCRIPT (lib/install-app.ts), which app/layout.tsx runs before React loads.
+const installState = () => (window as InstallWindow).__x26Install;
+
+function subscribeInstall(onChange: () => void) {
+  const standalone = window.matchMedia('(display-mode: standalone)');
+  window.addEventListener(INSTALL_CHANGE_EVENT, onChange);
+  standalone.addEventListener('change', onChange);
+  return () => {
+    window.removeEventListener(INSTALL_CHANGE_EVENT, onChange);
+    standalone.removeEventListener('change', onChange);
+  };
+}
+
+/** 'hidden': not Chrome/Edge, already the installed app, or just installed. 'prompt': Chrome's dialog is ready. 'manual': use Chrome's menu. */
+function installSnapshot(): 'hidden' | 'prompt' | 'manual' {
+  if (!('onbeforeinstallprompt' in window)) return 'hidden';
+  if (window.matchMedia('(display-mode: standalone)').matches) return 'hidden';
+  const state = installState();
+  if (state?.installed) return 'hidden';
+  return state?.prompt ? 'prompt' : 'manual';
+}
 
 /**
- * Chrome's "install this site as an app" prompt, when it's available (not yet installed).
- * Returns a function to show it from a click, or null.
+ * Installing the dashboard as its own app (Chrome and Edge). `show` says whether to offer it;
+ * `install()` opens Chrome's install dialog and returns false when Chrome has none ready
+ * (then point the student to Chrome's menu).
  */
-export function useInstallApp(): (() => Promise<void>) | null {
-  const [event, setEvent] = useState<InstallPromptEvent | null>(null);
-  useEffect(() => {
-    const onPrompt = (e: Event) => {
-      e.preventDefault(); // we show our own button instead of Chrome's mini-infobar
-      setEvent(e as InstallPromptEvent);
-    };
-    const onInstalled = () => setEvent(null);
-    window.addEventListener('beforeinstallprompt', onPrompt);
-    window.addEventListener('appinstalled', onInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onPrompt);
-      window.removeEventListener('appinstalled', onInstalled);
-    };
-  }, []);
-  if (!event) return null;
-  return async () => {
-    await event.prompt();
-    const { outcome } = await event.userChoice;
-    if (outcome === 'accepted') setEvent(null);
+export function useInstallApp(): { show: boolean; install: () => Promise<boolean> } {
+  const mode = useSyncExternalStore(subscribeInstall, installSnapshot, () => 'hidden' as const);
+  return {
+    show: mode !== 'hidden',
+    install: async () => {
+      const state = installState();
+      const event = state?.prompt;
+      if (!state || !event) return false;
+      state.prompt = null; // a prompt event can only be used once
+      await event.prompt();
+      window.dispatchEvent(new Event(INSTALL_CHANGE_EVENT));
+      return true;
+    },
   };
 }

@@ -270,6 +270,10 @@ export function Dashboard({
   const [pip, setPip] = useState<Window | null>(null);
   const popOutSupported = usePopOutSupported();
   const installApp = useInstallApp();
+  const [installHelp, setInstallHelp] = useState(false);
+  const onInstall = async () => {
+    if (!(await installApp.install())) setInstallHelp((open) => !open); // no dialog ready: explain Chrome's menu
+  };
   const [commandSection, setCommandSection] = useState<{ id: SectionId; after: number } | null>(null);
   const latestSection: SectionId =
     outputs.last && (!commandSection || outputs.count > commandSection.after)
@@ -459,10 +463,11 @@ export function Dashboard({
             <span className={`size-1.5 rounded-full ${state.open ? 'bg-up shadow-[0_0_8px_var(--up)]' : 'bg-dim'}`} />
             {state.label}
           </span>
-          {installApp ? (
+          {installApp.show ? (
             <button
               type="button"
-              onClick={() => void installApp()}
+              onClick={() => void onInstall()}
+              aria-expanded={installHelp}
               title="Install the dashboard as its own app, so VoiceOS can open it by name"
               className="rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:text-foreground"
             >
@@ -489,6 +494,15 @@ export function Dashboard({
             Not financial advice
           </a>
         </div>
+        {installHelp && installApp.show ? (
+          <p className="basis-full rounded-xl border border-border bg-panel px-4 py-3 text-sm text-muted">
+            In Chrome, open the <span className="text-foreground">⋮</span> menu (top right) →{' '}
+            <span className="text-foreground">Cast, save and share</span> →{' '}
+            <span className="text-foreground">Install page as app</span>, then press Install. In Edge:{' '}
+            <span className="text-foreground">⋯ → Apps → Install this site as an app</span>. Already installed? Open{' '}
+            <span className="text-foreground">terminal x26</span> from the Start menu.
+          </p>
+        ) : null}
       </header>
 
       {pip ? (
