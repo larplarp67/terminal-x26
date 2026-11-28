@@ -543,7 +543,7 @@ export function Dashboard({
             <span className="text-foreground">Cast, save and share</span> →{' '}
             <span className="text-foreground">Install page as app</span>, then press Install. In Edge:{' '}
             <span className="text-foreground">⋯ → Apps → Install this site as an app</span>. Already installed? Open{' '}
-            <span className="text-foreground">project T3M</span> from the Start menu.
+            <span className="text-foreground">project T3M</span> from the Start menu (Windows) or Launchpad (Mac).
           </p>
         ) : null}
       </header>

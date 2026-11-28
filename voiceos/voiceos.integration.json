@@ -28,7 +28,7 @@
         "label": "Dashboard link code",
         "secret": true,
         "required": false,
-        "placeholder": "From My portfolio → Connect VoiceOS"
+        "placeholder": "From My portfolio → Set up VoiceOS on this computer"
       }
     ]
   },

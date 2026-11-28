@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { Holding, PortfolioPerformance, PortfolioRange } from '@/lib/portfolio/types';
 import { money, percent, rangeLabel } from '@/lib/format';
 import { TrendChart } from './trend-chart';
@@ -238,27 +238,35 @@ export function PortfolioPanel({
   );
 }
 
+const noSubscribe = () => () => {};
+
+/**
+ * One-time VoiceOS setup for this computer: the MCP address to add as a custom app, this
+ * browser’s link code for its Authorization field, and switching to another computer’s code.
+ */
 function VoiceOsLink({ code }: { code: string | null }) {
+  const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => null);
+  const address = origin ? `${origin}/api/mcp` : null;
   const [revealed, setRevealed] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'address' | 'code' | null>(null);
   const [other, setOther] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const copy = async () => {
-    if (!code) return;
+  const copy = async (what: 'address' | 'code') => {
+    const text = what === 'address' ? address : code && `Bearer ${code}`; // pasted as-is into VoiceOS
+    if (!text) return;
     try {
-      // Pasted as-is into VoiceOS: My Apps → project T3M → Edit → Authorization.
-      await navigator.clipboard.writeText(`Bearer ${code}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
+      setTimeout(() => setCopied(null), 1500);
     } catch {
-      setRevealed(true);
+      if (what === 'code') setRevealed(true);
     }
   };
 
   const useOther = (e: FormEvent) => {
     e.preventDefault();
-    if (setPortfolioCode(other.trim().replace(/^Bearer\s+/i, ''))) {
+    if (setPortfolioCode(other.trim().replace(/^Bearers+/i, ''))) {
       setOther('');
       setError(null);
     } else {
@@ -266,40 +274,76 @@ function VoiceOsLink({ code }: { code: string | null }) {
     }
   };
 
+  const field = 'tabular min-w-0 flex-1 truncate rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] text-silver';
+  const copyButton = 'shrink-0 rounded-full bg-accent px-3 py-2 font-medium text-accent-foreground';
+  const step = 'flex size-5 shrink-0 items-center justify-center rounded-full bg-panel text-[11px] text-foreground';
+
   return (
     <details className="group mt-4 rounded-2xl bg-panel-soft/60 px-4 py-3">
       <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted">
-        <span>Connect VoiceOS or another device</span>
+        <span>Set up VoiceOS on this computer</span>
         <span className="text-dim transition-transform group-open:rotate-45">+</span>
       </summary>
-      <div className="mt-3 space-y-3 text-xs leading-relaxed text-muted">
-        <p>
-          Your private link code lets VoiceOS read this portfolio and switch this dashboard when you say things like “pull
-          up my portfolio”. Press Copy, then in VoiceOS open My Apps → project T3M → Edit, paste into
-          Authorization and Save. Keep it private: anyone with it can see your holdings.
-        </p>
-        <div className="flex items-center gap-2">
-          <code className="tabular min-w-0 flex-1 truncate rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] text-silver">
-            {code ? (revealed ? code : `${'•'.repeat(14)}${code.slice(-4)}`) : '…'}
-          </code>
-          <button type="button" onClick={() => setRevealed((v) => !v)} className="rounded-full border border-border px-3 py-2 hover:text-foreground">
-            {revealed ? 'Hide' : 'Show'}
-          </button>
-          <button type="button" onClick={() => void copy()} className="rounded-full bg-accent px-3 py-2 font-medium text-accent-foreground">
-            {copied ? 'Copied' : 'Copy for VoiceOS'}
-          </button>
-        </div>
-        <form onSubmit={useOther} className="flex items-center gap-2">
-          <input
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            placeholder="Use a code from another device"
-            aria-label="Link code from another device"
-            className="min-w-0 flex-1 rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] placeholder:font-sans placeholder:text-dim focus:outline-none"
-          />
-          <button type="submit" className="rounded-full border border-border px-3 py-2 hover:text-foreground">
-            Use
-          </button>
+      <div className="mt-3 space-y-4 text-xs leading-relaxed text-muted">
+        <p>Do this once on each computer that has VoiceOS. Each browser has its own private link code and portfolio.</p>
+        <ol className="space-y-4">
+          <li className="flex gap-3">
+            <span className={step}>1</span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <p>
+                In VoiceOS, open <span className="text-foreground">Apps → App Store → Custom → Build anything → Create</span>,
+                paste this address and press <span className="text-foreground">Generate</span>. Name the app{' '}
+                <span className="text-foreground">project T3M</span>.
+              </p>
+              <div className="flex items-center gap-2">
+                <code className={field}>{address ?? '…'}</code>
+                <button type="button" onClick={() => void copy('address')} className={copyButton}>
+                  {copied === 'address' ? 'Copied' : 'Copy address'}
+                </button>
+              </div>
+            </div>
+          </li>
+          <li className="flex gap-3">
+            <span className={step}>2</span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <p>
+                Copy your link code, then in VoiceOS open <span className="text-foreground">My Apps → project T3M → Edit</span>,
+                paste it into <span className="text-foreground">Authorization</span> and Save. Keep it private: anyone with it can
+                see your holdings.
+              </p>
+              <div className="flex items-center gap-2">
+                <code className={field}>{code ? (revealed ? code : `${'•'.repeat(14)}${code.slice(-4)}`) : '…'}</code>
+                <button type="button" onClick={() => setRevealed((v) => !v)} className="shrink-0 rounded-full border border-border px-3 py-2 hover:text-foreground">
+                  {revealed ? 'Hide' : 'Show'}
+                </button>
+                <button type="button" onClick={() => void copy('code')} className={copyButton}>
+                  {copied === 'code' ? 'Copied' : 'Copy for VoiceOS'}
+                </button>
+              </div>
+            </div>
+          </li>
+          <li className="flex gap-3">
+            <span className={step}>3</span>
+            <p className="min-w-0 flex-1">
+              Install this dashboard as an app (<span className="text-foreground">Install app</span> at the top, in Chrome or Edge) so
+              VoiceOS can bring it up. Then hold your Agent Mode shortcut and say “Pull up my portfolio”.
+            </p>
+          </li>
+        </ol>
+        <form onSubmit={useOther} className="space-y-2 border-t border-border pt-3">
+          <p>Want the portfolio from another computer here? Paste that computer’s code, then copy it into this computer’s VoiceOS again (step 2).</p>
+          <div className="flex items-center gap-2">
+            <input
+              value={other}
+              onChange={(e) => setOther(e.target.value)}
+              placeholder="Link code from another computer"
+              aria-label="Link code from another computer"
+              className="min-w-0 flex-1 rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] placeholder:font-sans placeholder:text-dim focus:outline-none"
+            />
+            <button type="submit" className="shrink-0 rounded-full border border-border px-3 py-2 hover:text-foreground">
+              Use
+            </button>
+          </div>
         </form>
         {error ? <p className="text-down">{error}</p> : null}
       </div>

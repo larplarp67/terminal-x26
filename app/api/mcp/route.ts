@@ -37,8 +37,14 @@ import { clip, delta, glanceResult, toneOf, type GlanceBlock } from '@/lib/voice
 
 const linkCode = new AsyncLocalStorage<string | null>();
 
+// The dashboard's web address, for students on a computer where it isn't open or installed yet.
+const SITE = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : 'http://localhost:3000';
+
 const NOT_LINKED =
-  'No dashboard is linked. Open the project T3M dashboard, press My portfolio → Connect VoiceOS → Copy for VoiceOS, then in VoiceOS open My Apps → project T3M → Edit and paste it into Authorization.';
+  `No dashboard is linked on this computer yet. Open the project T3M dashboard at ${SITE} in Chrome, press My portfolio → ` +
+  'Set up VoiceOS on this computer → Copy for VoiceOS, then in VoiceOS open My Apps → project T3M → Edit and paste it into Authorization.';
 
 /** Glance card: total, today / past month / past year, and the first holdings. */
 function portfolioCard(title: string, p: PortfolioPerformance): GlanceBlock[] {
@@ -75,7 +81,8 @@ const OFF_SCREEN =
   'No project T3M dashboard is on screen right now (closed, minimized or behind another window). To show it, open the ' +
   'desktop app named "project T3M" (the dashboard installed from Chrome; until Chrome renames it, it may still be called ' +
   `"terminal x26"); it switches to this as soon as it is in front, for the next ${COMMAND_TTL_MINUTES} minutes. If that app ` +
-  "isn't installed, tell the student to bring the project T3M browser tab to the front, or install the dashboard as an app from Chrome.";
+  `isn't installed on this computer, open ${SITE} in Chrome (or bring that tab to the front); pressing Install app at the top ` +
+  'of it lets you open the dashboard by voice next time.';
 
 const SCREEN_SENTENCE: Record<DashboardScreen, string> = {
   none: OFF_SCREEN,
@@ -84,7 +91,7 @@ const SCREEN_SENTENCE: Record<DashboardScreen, string> = {
     "The student's project T3M dashboard is on screen and is updating itself to the latest version; it shows this within about 10 seconds.",
   outdated:
     'A project T3M dashboard is on screen, but it is an older version that cannot show this. Tell the student to click into the ' +
-    `project T3M (or "terminal x26") window and press Ctrl+R to reload it; it then shows this right away. This only happens once: ` +
+    `project T3M (or "terminal x26") window and press Ctrl+R (Cmd+R on a Mac) to reload it; it then shows this right away. This only happens once: ` +
     'newer versions update themselves.',
 };
 

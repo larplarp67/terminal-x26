@@ -43,13 +43,22 @@ To keep it in view while you work in other windows, press **Pop out** (Chrome an
 
 ## Install (VoiceOS desktop app)
 
-1. In VoiceOS: **Apps → App Store → Custom → Build anything → Create**.
-2. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says it's connected with 10 actions and lists it under **My Apps**. Name it **project T3M**.
-3. Open the dashboard at https://terminal-x26.vercel.app → **My portfolio** → **Connect VoiceOS or another device** → **Copy for VoiceOS**. This copies `Bearer <your link code>`.
+Do this once on each computer that has VoiceOS (Windows or Mac). Nothing is installed from this repo: VoiceOS talks to the web app at `https://terminal-x26.vercel.app`, so a computer only needs VoiceOS, Chrome (or Edge) and an internet connection. The dashboard shows the same steps, with copy buttons, under **My portfolio → Set up VoiceOS on this computer**.
+
+1. Open https://terminal-x26.vercel.app in Chrome on that computer and press **Install app** at the top. It appears as **project T3M** in the Start menu (Windows) or Launchpad (Mac).
+2. In VoiceOS: **Apps → App Store → Custom → Build anything → Create**. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says it's connected with 10 actions and lists it under **My Apps**. Name it **project T3M**.
+3. In the dashboard: **My portfolio → Set up VoiceOS on this computer → Copy for VoiceOS**. This copies `Bearer <your link code>`.
 4. In VoiceOS: **My Apps → project T3M → Edit**, paste into **Authorization (optional)**, and **Save**.
 5. Keep the dashboard open, hold your Agent Mode shortcut and say "Pull up my portfolio".
 
 Market questions and research work without steps 3–4; your portfolio and dashboard switching need the code. The link code is private: anyone with it can see your holdings.
+
+### Several computers or students
+
+- **Each browser has its own link code and portfolio.** A classmate who sets this up on their computer gets their own empty portfolio; nothing is shared.
+- **VoiceOS and the dashboard must use the same code.** Copy it from the dashboard on the same computer (step 3). If VoiceOS has another computer's code, it reads and switches that computer's dashboard instead.
+- **Same portfolio on two computers:** on the second one, paste the first computer's code into **Link code from another computer**, press **Use**, then copy it into that computer's VoiceOS again (steps 3–4). Both dashboards then follow either computer's VoiceOS.
+- **Dashboard doesn't switch?** If VoiceOS says the dashboard is an older version, click into the dashboard window and press Ctrl+R (Cmd+R on a Mac) once. Newer versions update themselves after each deploy.
 
 ## Alternative: local bridge
 
