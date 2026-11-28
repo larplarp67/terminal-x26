@@ -1,0 +1,523 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { logger } from 'hono/logger';
+
+// All API routes live under /api. Everything else is served from public/ by Vercel's CDN.
+const app = new Hono().basePath('/api');
+
+app.use(logger());
+// The Lovable frontend runs on a different domain, so allow cross-origin calls.
+app.use('*', cors());
+
+app.get('/health', (c) =>
+  c.json({
+    status: 'ok',
+    time: new Date().toISOString(),
+    env: process.env.VERCEL_ENV ?? 'local',
+    hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
+    hasFmpKey: Boolean(process.env.FMP_API_KEY),
+  }),
+);
+
+app.get('/hello', (c) => {
+  const name = c.req.query('name')?.trim() || 'world';
+  return c.json({ message: `Hello, ${name}!` });
+});
+
+// ---------------------------------------------------------------------------
+// Talk to the Market: POST /api/analyze  { query, previousTickers? }
+// ---------------------------------------------------------------------------
+
+type Ticker = {
+  symbol: string; name: string; price: number;
+  revenueGrowth: number; margin: number; pe: number;
+  bull: string[]; bear: string[];
+};
+
+// Demo dataset: fundamentals used for the comparison. SAMPLE figures for the hackathon demo,
+// not real financials. The price gets replaced with a live quote when one can be fetched.
+const DEMO: Record<string, Ticker> = {
+  SHOP: { symbol: 'SHOP', name: 'Shopify', price: 112.4, revenueGrowth: 24.1, margin: 11.2, pe: 78.5,
+    bull: ['Strong merchant growth', 'Expanding AI tools', 'Growing international sales'],
+    bear: ['High valuation', 'Competition from Amazon', 'Sensitive to consumer spending'] },
+  LSPD: { symbol: 'LSPD', name: 'Lightspeed', price: 18.2, revenueGrowth: 9.3, margin: 14.0, pe: 32.1,
+    bull: ['Cheaper valuation', 'Improving margins', 'Restructuring paying off'],
+    bear: ['Slower growth', 'Smaller scale', 'Weak hospitality segment'] },
+  NVDA: { symbol: 'NVDA', name: 'Nvidia', price: 182.5, revenueGrowth: 56.0, margin: 52.4, pe: 48.3,
+    bull: ['Dominant in AI chips', 'Huge data-center demand', 'Very high margins'],
+    bear: ['Priced for perfection', 'Export restrictions', 'Customers building their own chips'] },
+  AAPL: { symbol: 'AAPL', name: 'Apple', price: 238.1, revenueGrowth: 6.4, margin: 24.3, pe: 36.2,
+    bull: ['Loyal customer base', 'Growing services revenue', 'Massive cash flow'],
+    bear: ['Slow iPhone growth', 'Regulatory pressure', 'China exposure'] },
+  MSFT: { symbol: 'MSFT', name: 'Microsoft', price: 465.0, revenueGrowth: 15.2, margin: 35.8, pe: 35.0,
+    bull: ['Azure cloud growth', 'AI built into Office', 'Diverse business'],
+    bear: ['Heavy AI spending', 'Antitrust scrutiny', 'Large company, slower growth'] },
+  TSLA: { symbol: 'TSLA', name: 'Tesla', price: 340.0, revenueGrowth: 2.0, margin: 6.4, pe: 150.0,
+    bull: ['Strong brand', 'Energy storage growth', 'Robotaxi optionality'],
+    bear: ['Falling car margins', 'Rising EV competition', 'Very high valuation'] },
+};
+
+const NAMES: Record<string, string> = {
+  shopify: 'SHOP', lightspeed: 'LSPD', nvidia: 'NVDA', apple: 'AAPL',
+  microsoft: 'MSFT', tesla: 'TSLA', amazon: 'AMZN', google: 'GOOGL', alphabet: 'GOOGL',
+  meta: 'META', facebook: 'META', netflix: 'NFLX', amd: 'AMD', intel: 'INTC',
+  spotify: 'SPOT', uber: 'UBER', airbnb: 'ABNB', palantir: 'PLTR', coinbase: 'COIN',
+  costco: 'COST', walmart: 'WMT', disney: 'DIS', nike: 'NKE', starbucks: 'SBUX',
+};
+
+// ---------------------------------------------------------------------------
+// LIVE fundamentals from Financial Modeling Prep (needs FMP_API_KEY in Vercel).
+// Reads price, P/E, profit margin and revenue growth from the internet on every request.
+// ---------------------------------------------------------------------------
+type Live = Partial<Pick<Ticker, 'name' | 'price' | 'revenueGrowth' | 'margin' | 'pe'>>;
+
+const FMP = 'https://financialmodelingprep.com/stable';
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const pick = (o: any, keys: string[]) => {
+  for (const k of keys) if (num(o?.[k]) !== undefined) return o[k] as number;
+  return undefined;
+};
+const round = (v?: number) => (v === undefined ? undefined : Math.round(v * 10) / 10);
+
+// ---------------------------------------------------------------------------
+// Private usage tracker for the FMP free plan (250 requests/day).
+// Counts every FMP call. Uses Upstash Redis if connected (accurate across all servers),
+// otherwise an in-memory count (approximate: resets when Vercel restarts the function).
+// ---------------------------------------------------------------------------
+const DAILY_LIMIT = Number(process.env.FMP_DAILY_LIMIT ?? 250);
+const REDIS_URL = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+const REDIS_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+const memory = { day: '', used: 0, lastStatus: 0, lastAt: '' };
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function redis(cmd: string): Promise<any> {
+  if (!REDIS_URL || !REDIS_TOKEN) return null;
+  try {
+    const res = await fetch(`${REDIS_URL}/${cmd}`, { headers: { Authorization: `Bearer ${REDIS_TOKEN}` }, signal: AbortSignal.timeout(2000) });
+    return res.ok ? (await res.json())?.result : null;
+  } catch {
+    return null;
+  }
+}
+
+async function trackFmp(status: number) {
+  const day = today();
+  if (memory.day !== day) Object.assign(memory, { day, used: 0 });
+  memory.used++;
+  memory.lastStatus = status;
+  memory.lastAt = new Date().toISOString();
+  if (REDIS_URL) {
+    await redis(`incr/fmp:${day}`);
+    await redis(`expire/fmp:${day}/172800`);
+    await redis(`set/fmp:last/${status}`);
+  }
+}
+
+async function fmpFetch(url: string, timeoutMs: number): Promise<Response> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  await trackFmp(res.status);
+  return res;
+}
+
+async function fmp(path: string): Promise<any> {
+  const key = process.env.FMP_API_KEY;
+  if (!key) return null;
+  try {
+    const sep = path.includes('?') ? '&' : '?';
+    const res = await fmpFetch(`${FMP}/${path}${sep}apikey=${key}`, 6000);
+    if (!res.ok) return null;
+    const json = await res.json();
+    return Array.isArray(json) ? json[0] : json;
+  } catch {
+    return null;
+  }
+}
+
+async function liveFundamentals(symbol: string): Promise<Live> {
+  const [quote, ratios, growth] = await Promise.all([
+    fmp(`quote?symbol=${symbol}`),
+    fmp(`ratios-ttm?symbol=${symbol}`),
+    fmp(`financial-growth?symbol=${symbol}&limit=1`),
+  ]);
+  const margin = pick(ratios, ['netProfitMarginTTM', 'netProfitMargin']);
+  const growthPct = pick(growth, ['revenueGrowth', 'growthRevenue']);
+  return {
+    name: typeof quote?.name === 'string' ? quote.name : undefined,
+    price: pick(quote, ['price']),
+    pe: round(pick(ratios, ['priceToEarningsRatioTTM', 'peRatioTTM']) ?? pick(quote, ['pe'])),
+    // FMP returns these as decimals (0.24 = 24%)
+    margin: round(margin === undefined ? undefined : margin * 100),
+    revenueGrowth: round(growthPct === undefined ? undefined : growthPct * 100),
+  };
+}
+
+// Bull/bear points for companies not in the demo list, written by Claude from the live numbers.
+async function aiPoints(t: Ticker): Promise<{ bull: string[]; bear: string[] } | null> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
+        max_tokens: 300,
+        messages: [{ role: 'user', content:
+          `For ${t.name} (${t.symbol}), give 3 short bull points and 3 short bear points (max 6 words each) for a beginner investor. ` +
+          `Do not state any numbers. Reply ONLY with JSON: {"bull":[...],"bear":[...]}` }],
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const text: string = json?.content?.[0]?.text ?? '';
+    const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    return Array.isArray(parsed.bull) && Array.isArray(parsed.bear) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function findTickers(query: string): string[] {
+  const q = query.toLowerCase();
+  const found = new Set<string>();
+  for (const [name, sym] of Object.entries(NAMES)) if (new RegExp(`\\b${name}\\b`).test(q)) found.add(sym);
+  for (const sym of Object.keys(DEMO)) if (new RegExp(`\\b${sym}\\b`, 'i').test(query)) found.add(sym);
+  // Typed tickers like "PLTR" or "$AMD" (all caps) work for any US stock once live data is on.
+  const STOP = new Set(['I', 'A', 'AI', 'PE', 'P', 'E', 'US', 'CEO', 'EPS', 'IPO', 'ETF', 'AND', 'VS', 'OK', 'Q1', 'Q2', 'Q3', 'Q4']);
+  for (const m of query.matchAll(/\$?\b([A-Z]{2,5})\b/g)) if (!STOP.has(m[1])) found.add(m[1]);
+  return [...found];
+}
+
+// Live price from Yahoo's public chart endpoint; falls back to the demo price if it fails.
+async function livePrice(symbol: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}`, {
+      headers: { 'user-agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const p = json?.chart?.result?.[0]?.meta?.regularMarketPrice;
+    return typeof p === 'number' ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+function winners(t: Ticker[]) {
+  const best = (key: keyof Ticker, lowerIsBetter = false) =>
+    [...t].sort((a, b) => (lowerIsBetter ? 1 : -1) * ((a[key] as number) - (b[key] as number)))[0]?.symbol;
+  return { revenueGrowth: best('revenueGrowth'), margin: best('margin'), pe: best('pe', true) };
+}
+
+function templateVerdict(t: Ticker[], w: Record<string, string | undefined>): string {
+  if (t.length === 1) {
+    const x = t[0];
+    return `${x.name} is growing revenue ${x.revenueGrowth}% with a ${x.margin}% margin, trading at ${x.pe}x earnings.`;
+  }
+  const name = (s?: string) => t.find((x) => x.symbol === s)?.name ?? s;
+  const labels: Record<string, string> = { revenueGrowth: 'is growing fastest', margin: 'keeps the most profit per dollar of sales', pe: 'is the cheapest on a P/E basis' };
+  const byWinner = new Map<string, string[]>();
+  for (const [metric, sym] of Object.entries(w)) if (sym) byWinner.set(sym, [...(byWinner.get(sym) ?? []), labels[metric]]);
+  const parts = [...byWinner].map(([sym, l]) => `${name(sym)} ${l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0]}`);
+  return parts.join('; ') + '.';
+}
+
+// Ask Claude for a plain-English verdict. It only sees our numbers, so it can't invent figures.
+async function aiVerdict(query: string, t: Ticker[], w: object): Promise<string | null> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
+        max_tokens: 200,
+        messages: [{
+          role: 'user',
+          content:
+            `You are a friendly equity analyst for beginner investors. Question: "${query}"\n` +
+            `Data (use ONLY these numbers, never invent others): ${JSON.stringify({ tickers: t.map(({ bull, bear, ...r }) => r), winnerByMetric: w })}\n` +
+            `Reply with a 1-2 sentence plain-English verdict comparing them. No advice to buy or sell. No markdown.`,
+        }],
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.content?.[0]?.text?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Conversation: greetings, "what can you do", "should I invest?"
+// ---------------------------------------------------------------------------
+type Intent = 'chat' | 'advice' | 'analysis';
+
+function detectIntent(query: string): Intent {
+  const q = query.toLowerCase().trim();
+  if (/\b(should i|is it (a )?good (time|idea)|worth (buying|investing)|buy or sell|invest in|good investment|safe to (buy|invest))\b/.test(q)) return 'advice';
+  if (/^(hi|hey|hello|yo|sup|hiya|good (morning|afternoon|evening)|thanks|thank you|ty|ok|okay|cool|nice)\b[\s!.?]*$/.test(q)) return 'chat';
+  if (/\b(what can you do|who are you|how does this work|help)\b/.test(q)) return 'chat';
+  return 'analysis';
+}
+
+// "Which one is cheaper?" with companies already on screen -> reuse them.
+const isFollowUp = (query: string, previous: string[]) =>
+  previous.length > 0 && /\b(which|cheaper|better|stronger|riskier|growth|margin|p\/?e|why|explain|them|it|one)\b/i.test(query);
+
+const chatResponse = (message: string, guidance: string[] = []) => ({
+  type: 'chat', message, guidance, tickers: [], winnerByMetric: {}, verdict: message, sources: [], dataSource: 'none',
+});
+
+const GENERAL_ADVICE =
+  "I can't tell you what to buy, but I can help you research it. Name a company or two, like \"Should I invest in Nvidia?\" or \"Compare Apple and Microsoft\", and I'll pull the live numbers and explain what they mean.";
+
+const GENERAL_CHECKLIST = [
+  'Growth: is revenue still rising, and how fast?',
+  'Profitability: how much of each sales dollar becomes profit?',
+  'Price: a high P/E means investors already expect a lot of growth.',
+  'Risk: what could go wrong (competition, debt, regulation)?',
+  'You: your time horizon, how much you can afford to lose, and diversification.',
+];
+
+function cannedChat(query: string): string {
+  const q = query.toLowerCase();
+  if (/thank/.test(q)) return 'Anytime! Ask about another stock whenever you like.';
+  if (/what can you do|who are you|how does this work|help/.test(q))
+    return 'I research stocks for you. Ask in plain English, like "Compare Nvidia and Apple" or "Summarize Tesla", and I pull live prices, growth, profit margins and P/E, then explain who looks stronger and why.';
+  if (/^(hi|hey|hello|yo|sup|hiya|good )/.test(q))
+    return 'Hi! What company are you curious about? Try "Compare Shopify and Lightspeed" or "Should I invest in Nvidia?"';
+  return "I couldn't find a company in that. Try a company name or ticker, like \"Compare Netflix and Disney\" or \"Summarize AMD\".";
+}
+
+function adviceChecklist(t: Ticker[]): string[] {
+  const out = ["This isn't a buy or sell recommendation. Here's what the numbers say to weigh:"];
+  for (const x of t) {
+    const growth = x.revenueGrowth >= 20 ? 'growing fast' : x.revenueGrowth >= 5 ? 'growing steadily' : 'growing slowly or shrinking';
+    const price = x.pe >= 40 ? 'priced for a lot of future growth (high P/E), so expectations are high' : x.pe > 0 && x.pe <= 20 ? 'priced cheaply relative to its earnings' : 'priced around a typical level';
+    out.push(`${x.name} is ${growth} (${x.revenueGrowth}%) and ${price}.`);
+  }
+  out.push('Think about your time horizon, how much you could afford to lose, and not putting everything in one stock.');
+  return out;
+}
+
+// Free-form replies from Claude when the key is set. Never gives buy/sell calls.
+async function aiChat(query: string, previous: string[]): Promise<string | null> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
+        max_tokens: 200,
+        system:
+          'You are the assistant inside "Talk to the Market", a voice stock-research app for beginner investors. ' +
+          'Reply in 1-3 friendly plain-English sentences. Never tell the user to buy or sell anything and never state specific stock figures. ' +
+          'For investing questions, explain what to look at (growth, profit margin, P/E, risks, their own time horizon) and suggest a question they can ask, ' +
+          'like "Compare Nvidia and Apple". If they greet you, greet them back and suggest an example question.',
+        messages: [{ role: 'user', content: `${query}${previous.length ? `\n(Companies currently on screen: ${previous.join(', ')})` : ''}` }],
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.content?.[0]?.text?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Look up company names we don't have in the list ("Ford", "Snowflake") on FMP. US exchanges only.
+async function searchCompanies(query: string, known: string[] = []): Promise<string[]> {
+  const SKIP = new Set(['compare', 'summarize', 'summary', 'show', 'tell', 'what', 'how', 'is', 'are', 'should', 'now', 'add', 'and',
+    'the', 'vs', 'versus', 'with', 'about', 'stock', 'stocks', 'shares', 'earnings', 'invest', 'buy', 'sell', 'latest', 'quarter',
+    'doing', 'did', 'me', 'my', 'i', 'in', 'of', 'a', 'an', 'to', 'for', 'please', 'market', 'company', 'companies', 'which', 'better', 'good', 'hi', 'hello', 'hey']);
+  // Only Capitalized words (proper nouns), so ordinary words like "market" don't match random companies.
+  const words = [...new Set((query.match(/\b[A-Z][A-Za-z.&'-]{2,}/g) ?? []).filter((w) => !SKIP.has(w.toLowerCase()) && !NAMES[w.toLowerCase()] && !known.includes(w.toUpperCase())))].slice(0, 3);
+  const found: string[] = [];
+  for (const w of words) {
+    const key = process.env.FMP_API_KEY;
+    try {
+      const res = await fmpFetch(`${FMP}/search-name?query=${encodeURIComponent(w)}&limit=10&apikey=${key}`, 5000);
+      if (!res.ok) continue;
+      const list: any[] = await res.json();
+      const hit = (Array.isArray(list) ? list : []).find((r) =>
+        /NASDAQ|NYSE|AMEX/i.test(`${r.exchange ?? ''} ${r.exchangeShortName ?? ''} ${r.exchangeFullName ?? ''}`) &&
+        String(r.name ?? '').toLowerCase().includes(w.toLowerCase()));
+      if (hit?.symbol) found.push(String(hit.symbol));
+    } catch { /* ignore */ }
+  }
+  return [...new Set(found)];
+}
+
+app.post('/analyze', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const query: string = typeof body.query === 'string' ? body.query : '';
+  const previous: string[] = Array.isArray(body.previousTickers) ? body.previousTickers : [];
+
+  const liveOn = Boolean(process.env.FMP_API_KEY);
+  const intent = detectIntent(query);
+  let symbols = findTickers(query);
+  // Company names we don't know yet ("Ford", "Snowflake") -> look them up live. Skipped for "hi"/"thanks" (no API calls).
+  if (liveOn && intent !== 'chat') symbols = [...new Set([...symbols, ...(await searchCompanies(query, symbols))])];
+
+  // Greetings, thanks, "what can you do", or nothing stock-related -> reply conversationally.
+  if (intent === 'chat' || (symbols.length === 0 && intent !== 'advice' && !isFollowUp(query, previous))) {
+    return c.json(chatResponse(await aiChat(query, previous) ?? cannedChat(query)));
+  }
+  // "Should I invest?" with no company named and nothing on screen -> general guidance.
+  if (intent === 'advice' && symbols.length === 0 && previous.length === 0) {
+    return c.json(chatResponse(await aiChat(query, previous) ?? GENERAL_ADVICE, GENERAL_CHECKLIST));
+  }
+
+  // "Now add Apple" -> keep the previous comparison and add the new one.
+  if (/\b(add|also|include|plus)\b/i.test(query) && previous.length) symbols = [...new Set([...previous, ...symbols])];
+  if (symbols.length === 0) symbols = previous.length ? previous : ['SHOP', 'LSPD'];
+  // Without live data we can only show the demo companies.
+  if (!liveOn) symbols = symbols.filter((s) => DEMO[s]);
+  symbols = symbols.slice(0, 4);
+  if (symbols.length === 0) symbols = ['SHOP', 'LSPD'];
+
+  const results = await Promise.all(
+    symbols.map(async (s) => {
+      const live: Live = liveOn ? await liveFundamentals(s) : {};
+      if (live.price === undefined) live.price = (await livePrice(s)) ?? undefined;
+      const demo = DEMO[s];
+      if (!demo && live.price === undefined) return null; // unknown symbol, no data at all
+      const fields = ['price', 'revenueGrowth', 'margin', 'pe'] as const;
+      const t: Ticker = {
+        symbol: s,
+        name: live.name ?? demo?.name ?? s,
+        price: live.price ?? demo?.price ?? 0,
+        revenueGrowth: live.revenueGrowth ?? demo?.revenueGrowth ?? 0,
+        margin: live.margin ?? demo?.margin ?? 0,
+        pe: live.pe ?? demo?.pe ?? 0,
+        bull: demo?.bull ?? [],
+        bear: demo?.bear ?? [],
+      };
+      if (!demo) {
+        const pts = await aiPoints(t);
+        if (pts) { t.bull = pts.bull.slice(0, 3); t.bear = pts.bear.slice(0, 3); }
+      }
+      const liveFields = fields.filter((f) => live[f] !== undefined);
+      return { ...t, liveFields, dataSource: liveFields.length === fields.length ? 'live' : liveFields.length ? 'partly live' : 'sample' };
+    }),
+  );
+  const tickers = results.filter((t): t is NonNullable<typeof t> => t !== null);
+  symbols = tickers.map((t) => t.symbol);
+
+  const winnerByMetric = winners(tickers);
+  const verdict = (await aiVerdict(query, tickers, winnerByMetric)) ?? templateVerdict(tickers, winnerByMetric);
+
+  return c.json({
+    type: intent === 'advice' ? 'advice' : 'analysis',
+    message: null,
+    // For "should I invest in X?": what to look at, based on X's own numbers (never a buy/sell call).
+    guidance: intent === 'advice' ? adviceChecklist(tickers) : [],
+    tickers,
+    winnerByMetric,
+    verdict,
+    sources: symbols.map((s) => `https://finance.yahoo.com/quote/${s}`),
+    dataSource: tickers.every((t) => t.dataSource === 'live') ? 'live' : tickers.some((t) => t.dataSource !== 'sample') ? 'partly live' : 'sample',
+  });
+});
+
+// Private: GET /api/usage?key=YOUR_SECRET  (set USAGE_SECRET in Vercel). Not linked from the website.
+app.get('/usage', async (c) => {
+  const secret = process.env.USAGE_SECRET;
+  if (!secret || c.req.query('key') !== secret) return c.json({ error: 'Not found', path: c.req.path }, 404);
+  const day = today();
+  const fromRedis = REDIS_URL ? Number((await redis(`get/fmp:${day}`)) ?? 0) : null;
+  const used = fromRedis ?? (memory.day === day ? memory.used : 0);
+  const lastStatus = REDIS_URL ? Number((await redis('get/fmp:last')) ?? 0) : memory.lastStatus;
+  return c.json({
+    day, used, limit: DAILY_LIMIT, left: Math.max(0, DAILY_LIMIT - used),
+    questionsLeft: Math.floor(Math.max(0, DAILY_LIMIT - used) / 7),
+    blocked: lastStatus === 429 || lastStatus === 402,
+    lastStatus, storage: REDIS_URL ? 'redis (accurate)' : 'memory (approximate)',
+  });
+});
+
+// Private live tracker page: /api/tracker?key=YOUR_SECRET  (404 for anyone without the key)
+const TRACKER_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>API usage</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #121117; color: #fff; font-family: Inter, system-ui, sans-serif; }
+    .card { width: min(420px, 90vw); padding: 28px; border: 1px solid #2a2833; border-radius: 20px; background: #18171e; }
+    .label { color: #9a97a8; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+    .big { font-size: 64px; font-weight: 700; margin: 6px 0 2px; }
+    .sub { color: #9a97a8; margin-bottom: 18px; }
+    .bar { height: 12px; background: #2a2833; border-radius: 99px; overflow: hidden; }
+    .fill { height: 100%; width: 0; background: #D9F26B; transition: width .4s, background .4s; }
+    .row { display: flex; justify-content: space-between; margin-top: 14px; color: #c9c6d6; font-size: 14px; }
+    .warn { margin-top: 16px; padding: 10px 12px; border-radius: 12px; background: #3a1d24; color: #ff9aa8; display: none; }
+    .muted { color: #6f6c7c; font-size: 12px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="label">FMP requests left today</div>
+    <div class="big" id="left">…</div>
+    <div class="sub" id="questions">loading</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="row"><span id="used"></span><span id="limit"></span></div>
+    <div class="warn" id="warn">FMP is blocking requests (limit reached). The site will show sample data.</div>
+    <div class="muted" id="meta"></div>
+  </div>
+  <script>
+    const key = new URLSearchParams(location.search).get('key') || '';
+    const $ = (id) => document.getElementById(id);
+    async function refresh() {
+      try {
+        const r = await fetch('/api/usage?key=' + encodeURIComponent(key), { cache: 'no-store' });
+        if (!r.ok) { $('left').textContent = '—'; $('questions').textContent = 'Wrong or missing key (add ?key=YOUR_SECRET to the URL)'; return; }
+        const d = await r.json();
+        const pct = Math.min(100, (d.used / d.limit) * 100);
+        $('left').textContent = d.left;
+        $('questions').textContent = '≈ ' + d.questionsLeft + ' two-company questions left';
+        $('fill').style.width = (100 - pct) + '%';
+        $('fill').style.background = d.left < 40 ? '#ff7a8a' : d.left < 100 ? '#f5c86b' : '#D9F26B';
+        $('used').textContent = d.used + ' used';
+        $('limit').textContent = 'of ' + d.limit + ' (' + d.day + ' UTC)';
+        $('warn').style.display = d.blocked ? 'block' : 'none';
+        $('meta').textContent = 'Counting: ' + d.storage + ' · updated ' + new Date().toLocaleTimeString();
+      } catch (e) { $('meta').textContent = 'Could not reach backend · retrying'; }
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
+`;
+app.get('/tracker', (c) => {
+  const secret = process.env.USAGE_SECRET;
+  if (!secret || c.req.query('key') !== secret) return c.json({ error: 'Not found', path: c.req.path }, 404);
+  return c.html(TRACKER_HTML);
+});
+
+// Quick check that live data works: /api/debug/NVDA
+app.get('/debug/:symbol', async (c) => {
+  const s = c.req.param('symbol').toUpperCase();
+  return c.json({ hasFmpKey: Boolean(process.env.FMP_API_KEY), symbol: s, live: await liveFundamentals(s), yahooPrice: await livePrice(s) });
+});
+
+app.notFound((c) => c.json({ error: 'Not found', path: c.req.path }, 404));
+
+app.onError((err, c) => {
+  console.error(err);
+  return c.json({ error: 'Internal server error' }, 500);
+});
+
+export default app;

@@ -66,4 +66,17 @@ AI Gateway only answers after a credit card is on file for the Vercel team (this
 | `GET/POST /api/portfolio` | Your holdings and performance; header `x-portfolio-code` |
 | `GET /api/link` | Latest VoiceOS "show me…" command for your dashboard; header `x-portfolio-code` |
 | `POST /api/mcp` | MCP server (Streamable HTTP) used by VoiceOS |
-| `GET /api/health` | `{ status, time, env }` |
+
+### Talk to the Market API (Hono)
+
+`src/index.ts` is the team's Hono app. `app/api/[...route]/route.ts` runs it inside Next.js, so every `/api/*` path without its own folder under `app/api` goes to Hono, with open CORS. Edit `src/index.ts` as before; just don't reuse a path that's already taken (`chat`, `market`, `portfolio`, `link`, `mcp`).
+
+| Route | Returns |
+| --- | --- |
+| `POST /api/analyze` | `{ query, previousTickers? }` → comparison, verdict, guidance (used by the Lovable frontend) |
+| `GET /api/health` | `{ status, time, env, hasAnthropicKey, hasFmpKey }` |
+| `GET /api/debug/NVDA` | Checks live FMP and Yahoo data for one symbol |
+| `GET /api/usage?key=…`, `GET /api/tracker?key=…` | Private FMP usage counter and page (`USAGE_SECRET`) |
+| `GET /api/hello?name=…` | `{ message }` |
+
+It uses `FMP_API_KEY` for live fundamentals and, when set, `ANTHROPIC_API_KEY` (optional `ANTHROPIC_MODEL`) for the verdict text.
