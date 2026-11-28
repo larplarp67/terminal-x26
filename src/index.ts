@@ -79,12 +79,52 @@ const pick = (o: any, keys: string[]) => {
 };
 const round = (v?: number) => (v === undefined ? undefined : Math.round(v * 10) / 10);
 
+// ---------------------------------------------------------------------------
+// Private usage tracker for the FMP free plan (250 requests/day).
+// Counts every FMP call. Uses Upstash Redis if connected (accurate across all servers),
+// otherwise an in-memory count (approximate: resets when Vercel restarts the function).
+// ---------------------------------------------------------------------------
+const DAILY_LIMIT = Number(process.env.FMP_DAILY_LIMIT ?? 250);
+const REDIS_URL = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+const REDIS_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+const memory = { day: '', used: 0, lastStatus: 0, lastAt: '' };
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function redis(cmd: string): Promise<any> {
+  if (!REDIS_URL || !REDIS_TOKEN) return null;
+  try {
+    const res = await fetch(`${REDIS_URL}/${cmd}`, { headers: { Authorization: `Bearer ${REDIS_TOKEN}` }, signal: AbortSignal.timeout(2000) });
+    return res.ok ? (await res.json())?.result : null;
+  } catch {
+    return null;
+  }
+}
+
+async function trackFmp(status: number) {
+  const day = today();
+  if (memory.day !== day) Object.assign(memory, { day, used: 0 });
+  memory.used++;
+  memory.lastStatus = status;
+  memory.lastAt = new Date().toISOString();
+  if (REDIS_URL) {
+    await redis(`incr/fmp:${day}`);
+    await redis(`expire/fmp:${day}/172800`);
+    await redis(`set/fmp:last/${status}`);
+  }
+}
+
+async function fmpFetch(url: string, timeoutMs: number): Promise<Response> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  await trackFmp(res.status);
+  return res;
+}
+
 async function fmp(path: string): Promise<any> {
   const key = process.env.FMP_API_KEY;
   if (!key) return null;
   try {
     const sep = path.includes('?') ? '&' : '?';
-    const res = await fetch(`${FMP}/${path}${sep}apikey=${key}`, { signal: AbortSignal.timeout(6000) });
+    const res = await fmpFetch(`${FMP}/${path}${sep}apikey=${key}`, 6000);
     if (!res.ok) return null;
     const json = await res.json();
     return Array.isArray(json) ? json[0] : json;
@@ -305,7 +345,7 @@ async function searchCompanies(query: string, known: string[] = []): Promise<str
   for (const w of words) {
     const key = process.env.FMP_API_KEY;
     try {
-      const res = await fetch(`${FMP}/search-name?query=${encodeURIComponent(w)}&limit=10&apikey=${key}`, { signal: AbortSignal.timeout(5000) });
+      const res = await fmpFetch(`${FMP}/search-name?query=${encodeURIComponent(w)}&limit=10&apikey=${key}`, 5000);
       if (!res.ok) continue;
       const list: any[] = await res.json();
       const hit = (Array.isArray(list) ? list : []).find((r) =>
@@ -323,11 +363,11 @@ app.post('/analyze', async (c) => {
   const previous: string[] = Array.isArray(body.previousTickers) ? body.previousTickers : [];
 
   const liveOn = Boolean(process.env.FMP_API_KEY);
-  let symbols = findTickers(query);
-  // Company names we don't know yet ("Ford", "Snowflake") -> look them up live.
-  if (liveOn) symbols = [...new Set([...symbols, ...(await searchCompanies(query, symbols))])];
-
   const intent = detectIntent(query);
+  let symbols = findTickers(query);
+  // Company names we don't know yet ("Ford", "Snowflake") -> look them up live. Skipped for "hi"/"thanks" (no API calls).
+  if (liveOn && intent !== 'chat') symbols = [...new Set([...symbols, ...(await searchCompanies(query, symbols))])];
+
   // Greetings, thanks, "what can you do", or nothing stock-related -> reply conversationally.
   if (intent === 'chat' || (symbols.length === 0 && intent !== 'advice' && !isFollowUp(query, previous))) {
     return c.json(chatResponse(await aiChat(query, previous) ?? cannedChat(query)));
@@ -386,6 +426,22 @@ app.post('/analyze', async (c) => {
     verdict,
     sources: symbols.map((s) => `https://finance.yahoo.com/quote/${s}`),
     dataSource: tickers.every((t) => t.dataSource === 'live') ? 'live' : tickers.some((t) => t.dataSource !== 'sample') ? 'partly live' : 'sample',
+  });
+});
+
+// Private: GET /api/usage?key=YOUR_SECRET  (set USAGE_SECRET in Vercel). Not linked from the website.
+app.get('/usage', async (c) => {
+  const secret = process.env.USAGE_SECRET;
+  if (!secret || c.req.query('key') !== secret) return c.json({ error: 'Not found', path: c.req.path }, 404);
+  const day = today();
+  const fromRedis = REDIS_URL ? Number((await redis(`get/fmp:${day}`)) ?? 0) : null;
+  const used = fromRedis ?? (memory.day === day ? memory.used : 0);
+  const lastStatus = REDIS_URL ? Number((await redis('get/fmp:last')) ?? 0) : memory.lastStatus;
+  return c.json({
+    day, used, limit: DAILY_LIMIT, left: Math.max(0, DAILY_LIMIT - used),
+    questionsLeft: Math.floor(Math.max(0, DAILY_LIMIT - used) / 7),
+    blocked: lastStatus === 429 || lastStatus === 402,
+    lastStatus, storage: REDIS_URL ? 'redis (accurate)' : 'memory (approximate)',
   });
 });
 
