@@ -619,6 +619,53 @@ app.post('/analyze', async (c) => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Real candlesticks for the homepage chart (free: Yahoo, no FMP requests). Cached 5 minutes.
+// GET /api/candles?symbol=^GSPC&range=6mo&interval=1d
+// ---------------------------------------------------------------------------
+const CANDLE_RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y']);
+const CANDLE_INTERVALS = new Set(['5m', '15m', '30m', '1h', '1d', '1wk']);
+const INDEX_NAMES: Record<string, string> = { '^GSPC': 'S&P 500', '^IXIC': 'Nasdaq', '^DJI': 'Dow Jones', SPY: 'S&P 500 ETF', QQQ: 'Nasdaq 100 ETF' };
+
+app.get('/candles', async (c) => {
+  const symbol = (c.req.query('symbol') || '^GSPC').toUpperCase().slice(0, 12);
+  const range = CANDLE_RANGES.has(c.req.query('range') ?? '') ? c.req.query('range')! : '6mo';
+  const interval = CANDLE_INTERVALS.has(c.req.query('interval') ?? '') ? c.req.query('interval')! : '1d';
+  const data = await cached(`candles:${symbol}:${range}:${interval}`, async () => {
+    try {
+      const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}`, {
+        headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return null;
+      const r: any = (await res.json())?.chart?.result?.[0];
+      const ts: number[] = r?.timestamp ?? [];
+      const q = r?.indicators?.quote?.[0] ?? {};
+      const r2c = (v: number) => Math.round(v * 100) / 100;
+      const candles = ts.flatMap((t, i) => {
+        const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], cl = q.close?.[i];
+        return [o, h, l, cl].every((v) => typeof v === 'number')
+          ? [{ t: new Date(t * 1000).toISOString(), o: r2c(o), h: r2c(h), l: r2c(l), c: r2c(cl), v: typeof q.volume?.[i] === 'number' ? q.volume[i] : null }]
+          : [];
+      });
+      if (candles.length === 0) return null;
+      const last = typeof r?.meta?.regularMarketPrice === 'number' ? r.meta.regularMarketPrice : candles.at(-1)!.c;
+      const prev = typeof r?.meta?.chartPreviousClose === 'number' ? r.meta.chartPreviousClose : candles[0].o;
+      return {
+        symbol, name: INDEX_NAMES[symbol] ?? (typeof r?.meta?.shortName === 'string' ? r.meta.shortName : symbol),
+        range, interval, candles, last: r2c(last),
+        rangeChangePct: Math.round(((last - prev) / prev) * 1000) / 10,
+        marketState: typeof r?.meta?.marketState === 'string' ? r.meta.marketState : null,
+        asOf: candles.at(-1)!.t,
+      };
+    } catch {
+      return null;
+    }
+  }, (v) => v !== null);
+  if (!data) return c.json({ error: 'Chart data unavailable', symbol }, 502);
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json(data);
+});
+
 // Private: GET /api/usage?key=YOUR_SECRET  (set USAGE_SECRET in Vercel). Not linked from the website.
 app.get('/usage', async (c) => {
   const secret = process.env.USAGE_SECRET;
