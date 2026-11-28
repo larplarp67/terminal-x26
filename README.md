@@ -37,9 +37,11 @@ On Windows, `vercel dev` needs Developer Mode turned on (Settings → System →
 
 | Path | What it is |
 | --- | --- |
-| `src/index.ts` | Hono API. Every route is under `/api` and runs as a Vercel Function. |
-| `public/` | Static frontend files, served from Vercel's CDN. |
+| `src/index.ts` | Hono app, run as a Vercel Function. It serves the landing page at `/` and the JSON API under `/api`. |
+| `public/` | (Optional) Static files such as images, served from Vercel's CDN at their file path. Create it when you need it. |
 | `vercel.json` | Tells Vercel this is a Hono project. |
+
+When you add a real frontend (Next.js, Vite and so on), deploy it next to this backend with [Vercel Services](https://vercel.com/docs/services).
 
 ## API
 
