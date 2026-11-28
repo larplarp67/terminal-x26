@@ -64,7 +64,7 @@ AI Gateway only answers after a credit card is on file for the Vercel team (this
 | `GET /api/market/news?q=apple` | Headlines (omit `q` for market news) |
 | `GET /api/market/trending` | Trending tickers |
 | `GET/POST /api/portfolio` | Your holdings and performance; header `x-portfolio-code` |
-| `GET /api/link` | Latest VoiceOS "show me…" command for your dashboard; header `x-portfolio-code` |
+| `GET /api/link` | Latest VoiceOS "show me…" command for your dashboard; header `x-portfolio-code`. `?voice=1` returns recent questions asked by voice and their answers |
 | `POST /api/mcp` | MCP server (Streamable HTTP) used by VoiceOS |
 
 ### Talk to the Market API (Hono)

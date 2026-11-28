@@ -13,7 +13,8 @@ import {
 import type { Quote } from '@/lib/market/types';
 import { compact, marketStateLabel, money, number, percent, timeAgo } from '@/lib/format';
 import { loadPortfolio, summarizeForModel, updateHolding } from '@/lib/portfolio/service';
-import { COMMAND_TTL_MINUTES, isValidCode, pushCommand } from '@/lib/portfolio/store';
+import { COMMAND_TTL_MINUTES, isValidCode, pushCommand, saveVoiceExchange } from '@/lib/portfolio/store';
+import { askAssistant } from '@/lib/agent/ask';
 import type { DashboardCommand, PortfolioPerformance } from '@/lib/portfolio/types';
 import { clip, delta, glanceResult, toneOf, type GlanceBlock } from '@/lib/voiceos/glance';
 
@@ -62,8 +63,10 @@ function portfolioCard(title: string, p: PortfolioPerformance): GlanceBlock[] {
 
 const ON_SCREEN = "The student's terminal-x26 dashboard is on screen and switches to this within a few seconds.";
 const OFF_SCREEN =
-  'No terminal-x26 dashboard is on screen right now (closed, minimized or behind another window), so the screen has not ' +
-  `changed. If the student brings the terminal-x26 browser tab to the front within ${COMMAND_TTL_MINUTES} minutes, it switches to this.`;
+  'No terminal-x26 dashboard is on screen right now (closed, minimized or behind another window). To show it, open the ' +
+  'desktop app named "terminal x26" (the dashboard installed from Chrome); it switches to this as soon as it is in front, ' +
+  `for the next ${COMMAND_TTL_MINUTES} minutes. If that app isn't installed, tell the student to bring the terminal-x26 ` +
+  'browser tab to the front, or install the dashboard as an app from Chrome.';
 
 /**
  * Best effort: the voice answer must not fail because the dashboard link did.
@@ -104,6 +107,44 @@ const quoteRow = (q: Quote) => ({
 
 const handler = createMcpHandler(
   (server) => {
+    server.registerTool(
+      'ask_terminal_x26',
+      {
+        title: 'Ask terminal-x26',
+        description:
+          "Answer the student's question with the terminal-x26 assistant, the AI behind their dashboard (live prices, indexes, " +
+          "movers, news, price history and their own portfolio, explained for beginners). Use this FIRST for any question about the " +
+          "stock market, a company, stock, fund, ETF, crypto, financial news, investing basics or 'my portfolio'. Pass the student's " +
+          'exact words. Then say the returned `answer` to the student as written, without adding facts of your own; the same answer ' +
+          'appears on their dashboard. If it returns an error, use the other terminal-x26 tools instead. To add, remove or change ' +
+          'holdings, use update_portfolio.',
+        inputSchema: z.object({ question: z.string().min(1).max(500).describe("The student's exact words") }),
+        annotations: { readOnlyHint: false, openWorldHint: false },
+      },
+      async ({ question }) => {
+        const code = linkCode.getStore() ?? null;
+        const result = await askAssistant(question, code);
+        if (!result.ok) {
+          return glanceResult(
+            { error: `${result.error} Answer with the other terminal-x26 tools instead.` },
+            [{ type: 'header', icon: 'sparkle', title: 'terminal-x26 assistant is off' }],
+          );
+        }
+        let shown: { dashboard?: string } = {};
+        if (code) {
+          await saveVoiceExchange(code, {
+            id: result.question.id,
+            at: new Date().toISOString(),
+            messages: [result.question, result.answer],
+          }).catch((error) => console.error('[api/mcp] saving voice exchange failed', error));
+          shown = await showOnDashboard({ kind: 'chat' });
+        }
+        return glanceResult({ answer: result.text, ...shown, note: 'Say `answer` to the student as written.' }, [
+          { type: 'header', icon: 'sparkle', title: clip(question, 60), trailing: 'terminal-x26' },
+        ]);
+      },
+    );
+
     server.registerTool(
       'market_overview',
       {
@@ -416,5 +457,6 @@ function withLinkCode(request: Request) {
   return linkCode.run(codeFrom(request), () => handler(request));
 }
 
-export const maxDuration = 30;
+// ask_terminal_x26 runs the dashboard's AI agent, which can take a few tool calls.
+export const maxDuration = 60;
 export { withLinkCode as GET, withLinkCode as POST, withLinkCode as DELETE };

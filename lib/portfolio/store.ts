@@ -1,7 +1,7 @@
 import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import { Redis } from '@upstash/redis';
-import { CODE_PATTERN, type DashboardCommand, type Holding, type LinkMessage } from './types';
+import { CODE_PATTERN, type DashboardCommand, type Holding, type LinkMessage, type VoiceExchange } from './types';
 
 // Upstash Redis (Vercel Marketplace). Keys use a hash of the link code, so the database never
 // stores the code itself. Portfolios expire a year after the last change. A dashboard command
@@ -57,4 +57,23 @@ export async function pollCommand(code: string): Promise<LinkMessage | null> {
     .set(`seen:${key}`, 1, { ex: SEEN_TTL })
     .exec<[LinkMessage | null, unknown]>();
   return message ?? null;
+}
+
+// The last few questions asked by voice, newest first, kept as long as dashboard commands.
+const VOICE_KEEP = 5;
+
+export async function saveVoiceExchange(code: string, exchange: VoiceExchange): Promise<void> {
+  const key = `vx:${keyFor(code)}`;
+  await redis()
+    .pipeline()
+    .lpush(key, exchange)
+    .ltrim(key, 0, VOICE_KEEP - 1)
+    .expire(key, COMMAND_TTL_MINUTES * 60)
+    .exec();
+}
+
+/** Oldest first, so the dashboard can append them to its chat in order. */
+export async function recentVoiceExchanges(code: string): Promise<VoiceExchange[]> {
+  const items = await redis().lrange<VoiceExchange>(`vx:${keyFor(code)}`, 0, VOICE_KEEP - 1);
+  return items.reverse();
 }

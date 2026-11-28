@@ -1,9 +1,12 @@
 # terminal-x26 for VoiceOS
 
-A VoiceOS plugin that answers market questions with live data from the terminal-x26 web app and drives your open dashboard.
+A VoiceOS plugin that answers market questions with the terminal-x26 dashboard's own assistant and live data, and drives your open dashboard.
+
+Questions go through `ask_terminal_x26`: VoiceOS passes your exact words to the same AI assistant the dashboard chat uses, speaks its answer, and the question and answer (with its tiles and charts) appear in the dashboard chat. This needs AI Gateway to be set up on Vercel; until then VoiceOS falls back to the direct tools below and writes the answer itself.
 
 | Say | VoiceOS shows | Your open dashboard |
 | --- | --- | --- |
+| Any market or portfolio question | The assistant's answer | The same question and answer in the chat, plus the panels it used |
 | "How is the market today?" | Indexes, market status, latest headlines | Refreshes indexes and headlines, scrolls to them |
 | "Pull up my portfolio" | Total value, today / past month / past year, holdings | Scrolls to My portfolio with 1W/1M/3M/1Y stats |
 | "Add 3 shares of Apple to my portfolio" / "I sold 1 Nvidia" / "Remove Tesla" | What changed, then the updated portfolio | Updates My portfolio |
@@ -22,14 +25,16 @@ You speak → VoiceOS (Agent Mode)
           → your dashboard tab polls /api/link every 4 s and switches panels
 ```
 
-VoiceOS's own AI picks a tool and speaks the answer. The web app's AI assistant isn't involved, so this works even before AI Gateway is set up.
+For `ask_terminal_x26` the web app's AI assistant writes the answer. For the other tools VoiceOS's own AI reads the data and speaks, so those work even before AI Gateway is set up.
 
-Keep the dashboard window on screen while you talk. A browser tab can't bring itself to the front, and Chrome pauses a tab that's minimized or fully covered by another window. A paused dashboard switches as soon as you bring it back (within 10 minutes), and VoiceOS is told whether a dashboard was on screen, so it can say so.
+### Pulling up the dashboard
+
+A browser tab can't bring itself to the front, and Chrome pauses a tab that's minimized or fully covered by another window. So install the dashboard as its own app: in Chrome, open https://terminal-x26.vercel.app, then **⋮ → Cast, save and share → Install page as app**. It appears in the Start menu as **terminal x26**. When no dashboard is on screen, every tool tells VoiceOS to open that app, and you can also say "Open terminal x26". The window catches up on anything you asked in the last 10 minutes as soon as it's in front.
 
 ## Install (VoiceOS desktop app)
 
 1. In VoiceOS: **Apps → App Store → Custom → Build anything → Create**.
-2. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says "Terminal X26 connected, 8 actions are ready" and lists it under **My Apps**.
+2. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says "Terminal X26 connected, 9 actions are ready" and lists it under **My Apps**.
 3. Open the dashboard at https://terminal-x26.vercel.app → **My portfolio** → **Connect VoiceOS or another device** → **Copy for VoiceOS**. This copies `Bearer <your link code>`.
 4. In VoiceOS: **My Apps → Terminal X26 → Edit**, paste into **Authorization (optional)**, and **Save**.
 5. Keep the dashboard open in your browser, hold your Agent Mode shortcut and say "Pull up my portfolio".

@@ -14,7 +14,7 @@ import type {
   Quotes,
   Trending,
 } from '@/lib/market/types';
-import type { DashboardCommand, LinkMessage } from '@/lib/portfolio/types';
+import type { DashboardCommand, LinkMessage, VoiceExchange } from '@/lib/portfolio/types';
 import { longDate, marketStateLabel, marketTime, rangeLabel } from '@/lib/format';
 import { AssistantPanel, messageText } from './assistant-panel';
 import { IndexTiles, MoversBars, NewsList, QuoteList, RecentQuestions, TrendingList } from './panels';
@@ -122,9 +122,9 @@ function reveal(id: SectionId) {
   );
 }
 
-async function getJson<T>(url: string): Promise<T | null> {
+async function getJson<T>(url: string, headers?: Record<string, string>): Promise<T | null> {
   try {
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, { cache: 'no-store', headers });
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
@@ -183,7 +183,7 @@ export function Dashboard({
   initialNews: News | null;
 }) {
   const code = usePortfolioCode();
-  const { messages, sendMessage, status, stop, error, regenerate, clearError } = useChat<MarketAgentUIMessage>({
+  const { messages, setMessages, sendMessage, status, stop, error, regenerate, clearError } = useChat<MarketAgentUIMessage>({
     transport: chatTransport,
     onFinish: ({ message, isAbort, isError }) => {
       if (isAbort || isError || !isSpeakAnswersOn()) return;
@@ -273,10 +273,43 @@ export function Dashboard({
     if (fresh && outputs.last && window.matchMedia('(min-width: 1024px)').matches) reveal(outputs.last);
   }, [outputs.count, outputs.last]);
 
+  // ---- Voice questions: VoiceOS asked this dashboard's assistant; add the exchange to the chat ----
+  // The answer arrives complete (text plus tool results), so the panels update from it without
+  // asking the model again. VoiceOS speaks it, so the dashboard doesn't.
+  const appliedVoice = useRef(new Set<string>());
+  const voicePending = useRef(false);
+  const addVoiceExchanges = useEffectEvent(async () => {
+    if (!code) return;
+    if (busy) {
+      voicePending.current = true; // don't replace a typed answer that's still streaming
+      return;
+    }
+    const data = await getJson<{ exchanges: VoiceExchange[] }>('/api/link?voice=1', { 'x-portfolio-code': code });
+    const known = new Set(messages.map((m) => m.id));
+    const fresh = (data?.exchanges ?? []).filter(
+      (x) => x.messages.length > 0 && !appliedVoice.current.has(x.id) && !known.has(x.messages[0].id),
+    );
+    if (!fresh.length) return;
+    for (const x of fresh) appliedVoice.current.add(x.id);
+    stopSpeaking();
+    setViewing(null);
+    setAskedAt((prev) => [...prev, ...fresh.map((x) => Date.parse(x.at))]);
+    setMessages((prev) => [...prev, ...fresh.flatMap((x) => x.messages)]);
+  });
+
+  useEffect(() => {
+    if (busy || !voicePending.current) return;
+    voicePending.current = false;
+    void addVoiceExchanges();
+  }, [busy]);
+
   // ---- Live link: follow "show me ..." commands that VoiceOS sends with this browser's code ----
   const applyCommand = useEffectEvent(async (command: DashboardCommand) => {
     const after = outputs.count;
     switch (command.kind) {
+      case 'chat':
+        await addVoiceExchanges();
+        break;
       case 'portfolio':
         setLinkRefresh((n) => n + 1);
         reveal('portfolio');
@@ -336,8 +369,11 @@ export function Dashboard({
         if (!res.ok || stopped) return;
         const { message } = (await res.json()) as { message: LinkMessage | null };
         const isNew = message && message.id !== lastId;
-        // On the first poll, skip a command left over from before this page opened.
-        const recentEnough = lastId !== undefined || (message && Date.parse(message.at) > openedAt - 15_000);
+        // On the first poll, skip a command left over from before this page opened, except recent
+        // voice questions: opening the dashboard right after asking should show the answer.
+        const recentEnough =
+          lastId !== undefined ||
+          (message && (message.command.kind === 'chat' || Date.parse(message.at) > openedAt - 15_000));
         lastId = message?.id ?? lastId ?? null;
         if (isNew && recentEnough) void applyCommand(message.command);
       } catch {

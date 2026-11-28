@@ -1,5 +1,7 @@
 // Shared (browser + server) portfolio and dashboard-link shapes.
 
+import type { MarketAgentUIMessage } from '@/lib/agent/market-agent';
+
 export type Holding = { symbol: string; shares: number };
 
 export const PORTFOLIO_RANGES = ['1w', '1m', '3m', '1y'] as const;
@@ -53,6 +55,11 @@ export type DashboardCommand =
   | { kind: 'quote'; symbols: string[] }
   | { kind: 'news'; query: string | null }
   | { kind: 'movers'; moverKind: 'gainers' | 'losers' | 'most_active' }
-  | { kind: 'trending' };
+  | { kind: 'trending' }
+  /** A question asked by voice was answered; fetch the recent voice exchanges and show them in the chat. */
+  | { kind: 'chat' };
 
 export type LinkMessage = { id: string; at: string; command: DashboardCommand };
+
+/** A question asked through VoiceOS and the dashboard assistant's answer, as chat messages. */
+export type VoiceExchange = { id: string; at: string; messages: MarketAgentUIMessage[] };

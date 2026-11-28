@@ -42,6 +42,19 @@
   "permissions": [{ "kind": "network", "domains": ["terminal-x26.vercel.app"] }],
   "tools": [
     {
+      "name": "ask_terminal_x26",
+      "title": "Ask terminal-x26",
+      "description": "Answer the student's question with the terminal-x26 assistant, the AI behind their dashboard (live prices, indexes, movers, news, price history and their own portfolio, explained for beginners). Use this FIRST for any question about the stock market, a company, stock, fund, ETF, crypto, financial news, investing basics or 'my portfolio'. Pass the student's exact words. Then say the returned `answer` to the student as written, without adding facts of your own; the same answer appears on their dashboard. If it returns an error, use the other terminal-x26 tools instead. To add, remove or change holdings, use update_portfolio.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": { "type": "string", "minLength": 1, "maxLength": 500, "description": "The student's exact words" }
+        },
+        "required": ["question"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "market_overview",
       "title": "How is the market today",
       "description": "How the US stock market is doing right now: S&P 500, Dow, Nasdaq, Russell 2000 and VIX, whether the market is open, today's biggest gainers, losers and most traded stocks, and the latest market headlines. Use for 'how is the market today', 'is the market up', 'what happened in stocks today'.",
