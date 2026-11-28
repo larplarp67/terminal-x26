@@ -17,8 +17,9 @@ import { isValidCode, pushCommand } from '@/lib/portfolio/store';
 import type { DashboardCommand } from '@/lib/portfolio/types';
 import { clip, delta, glanceResult, toneOf } from '@/lib/voiceos/glance';
 
-// Market data and the student's portfolio over MCP (Streamable HTTP). The VoiceOS plugin in
-// /voiceos runs a tiny local bridge that forwards here with an `x-portfolio-code` header.
+// Market data and the student's portfolio over MCP (Streamable HTTP). VoiceOS connects here
+// directly (Apps → Custom → paste this URL) with "Authorization: Bearer <link code>", or via
+// the local bridge in /voiceos, which sends an `x-portfolio-code` header.
 // No LLM runs here: VoiceOS's own agent reads the JSON and speaks the answer.
 //
 // With a link code, every tool also tells the dashboard open in the student's browser to
@@ -278,7 +279,7 @@ const handler = createMcpHandler(
         const code = linkCode.getStore();
         if (!code) {
           const error =
-            'No dashboard is linked. Open the terminal-x26 dashboard, copy the link code from My portfolio → Connect VoiceOS, and paste it into this plugin’s settings in VoiceOS.';
+            'No dashboard is linked. Open the terminal-x26 dashboard, press My portfolio → Connect VoiceOS → Copy for VoiceOS, then in VoiceOS open Apps → Custom → Terminal X26 → Edit and paste it into Authorization.';
           return glanceResult({ error, note: NOTE }, [{ type: 'header', icon: 'star', title: 'Link your dashboard first' }]);
         }
         const [state] = await Promise.all([loadPortfolio(code), showOnDashboard({ kind: 'portfolio' })]);
@@ -319,9 +320,16 @@ const handler = createMcpHandler(
 );
 
 /** Run the MCP handler with the caller's link code available to tools. */
+// VoiceOS connects to this URL directly and sends the code from the app's "Authorization"
+// setting ("Bearer <code>"); the local bridge sends it as x-portfolio-code.
+function codeFrom(request: Request): string | null {
+  const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const code = request.headers.get('x-portfolio-code') ?? bearer ?? null;
+  return isValidCode(code) ? code : null;
+}
+
 function withLinkCode(request: Request) {
-  const code = request.headers.get('x-portfolio-code');
-  return linkCode.run(isValidCode(code) ? code : null, () => handler(request));
+  return linkCode.run(codeFrom(request), () => handler(request));
 }
 
 export const maxDuration = 30;

@@ -247,7 +247,8 @@ function VoiceOsLink({ code }: { code: string | null }) {
   const copy = async () => {
     if (!code) return;
     try {
-      await navigator.clipboard.writeText(code);
+      // Pasted as-is into VoiceOS: Terminal X26 → Edit → Authorization.
+      await navigator.clipboard.writeText(`Bearer ${code}`);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -257,7 +258,7 @@ function VoiceOsLink({ code }: { code: string | null }) {
 
   const useOther = (e: FormEvent) => {
     e.preventDefault();
-    if (setPortfolioCode(other)) {
+    if (setPortfolioCode(other.trim().replace(/^Bearer\s+/i, ''))) {
       setOther('');
       setError(null);
     } else {
@@ -273,9 +274,9 @@ function VoiceOsLink({ code }: { code: string | null }) {
       </summary>
       <div className="mt-3 space-y-3 text-xs leading-relaxed text-muted">
         <p>
-          Your private link code lets the terminal-x26 VoiceOS plugin read this portfolio and switch this dashboard when you
-          say things like “pull up my portfolio”. Paste it into the plugin’s setup in VoiceOS. Keep it private: anyone with
-          it can see your holdings.
+          Your private link code lets VoiceOS read this portfolio and switch this dashboard when you say things like “pull
+          up my portfolio”. Press Copy, then in VoiceOS open Apps → Custom → Terminal X26 → Edit, paste into
+          Authorization and Save. Keep it private: anyone with it can see your holdings.
         </p>
         <div className="flex items-center gap-2">
           <code className="tabular min-w-0 flex-1 truncate rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] text-silver">
@@ -285,7 +286,7 @@ function VoiceOsLink({ code }: { code: string | null }) {
             {revealed ? 'Hide' : 'Show'}
           </button>
           <button type="button" onClick={() => void copy()} className="rounded-full bg-accent px-3 py-2 font-medium text-accent-foreground">
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? 'Copied' : 'Copy for VoiceOS'}
           </button>
         </div>
         <form onSubmit={useOther} className="flex items-center gap-2">

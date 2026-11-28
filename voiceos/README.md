@@ -14,25 +14,28 @@ A VoiceOS plugin that answers market questions with live data from the terminal-
 ## How it connects
 
 ```
-You speak → VoiceOS (Agent Mode) → bridge.mjs (runs on your computer)
+You speak → VoiceOS (Agent Mode)
           → https://terminal-x26.vercel.app/api/mcp  (tools, live Yahoo Finance data)
+             with "Authorization: Bearer <your link code>"
           → Upstash Redis: "show the portfolio" for your link code
           → your dashboard tab polls /api/link every 4 s and switches panels
 ```
 
 VoiceOS's own AI picks a tool and speaks the answer. The web app's AI assistant isn't involved, so this works even before AI Gateway is set up.
 
-## Install
+## Install (VoiceOS desktop app)
 
-1. Install [Node.js](https://nodejs.org) 18 or newer (`node --version` to check). VoiceOS runs `node bridge.mjs`.
-2. Open the dashboard at https://terminal-x26.vercel.app → **My portfolio** → **Connect VoiceOS or another device** → **Copy** your link code.
-3. In VoiceOS: **Settings → Agent Mode → Integrations → Install from folder**, and pick this `voiceos` folder.
-4. When VoiceOS asks for **Dashboard link code**, paste the code. Leave **Dashboard address** as it is.
-5. Keep the dashboard open in your browser and say "Pull up my portfolio".
+1. In VoiceOS: **Apps → App Store → Custom → Build anything → Create**.
+2. Paste `https://terminal-x26.vercel.app/api/mcp` and press **Generate**. VoiceOS says "Terminal X26 connected, 7 actions are ready" and lists it under **My Apps**.
+3. Open the dashboard at https://terminal-x26.vercel.app → **My portfolio** → **Connect VoiceOS or another device** → **Copy for VoiceOS**. This copies `Bearer <your link code>`.
+4. In VoiceOS: **My Apps → Terminal X26 → Edit**, paste into **Authorization (optional)**, and **Save**.
+5. Keep the dashboard open in your browser, hold your Agent Mode shortcut and say "Pull up my portfolio".
 
-After editing files here, press **Reload** on the integration in VoiceOS.
+Market questions work without step 3–4; your portfolio and dashboard switching need the code. The link code is private: anyone with it can see your holdings.
 
-The link code is private: anyone with it can see your holdings. Market questions work without a code; portfolio and dashboard switching need it.
+## Alternative: local bridge
+
+`voiceos.integration.json` and `bridge.mjs` package the same tools as a local integration (with voice intents, speech vocabulary and a link-code setup field) for VoiceOS builds that offer **Install from folder**, or the **Command** tab in an app's settings (`node <path>\bridge.mjs`, Node.js 18+). The bridge reads the code from `TERMINAL_X26_LINK_CODE` and the address from `TERMINAL_X26_URL`.
 
 ## Local testing
 
