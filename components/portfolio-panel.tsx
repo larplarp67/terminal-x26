@@ -1,0 +1,307 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Holding, PortfolioPerformance, PortfolioRange } from '@/lib/portfolio/types';
+import { money, percent, rangeLabel } from '@/lib/format';
+import { TrendChart } from './trend-chart';
+import { BigNumber, ChangePill, Panel, Segmented } from './ui';
+import { setPortfolioCode } from './use-portfolio-code';
+
+export type PortfolioResponse = { holdings: Holding[]; performance: PortfolioPerformance | null };
+
+const RANGE_OPTIONS: { value: PortfolioRange; label: string }[] = [
+  { value: '1w', label: '1W' },
+  { value: '1m', label: '1M' },
+  { value: '3m', label: '3M' },
+  { value: '1y', label: '1Y' },
+];
+const RANGE_DAYS: Record<PortfolioRange, number> = { '1w': 7, '1m': 30, '3m': 91, '1y': 366 };
+
+const signedMoney = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${money(Math.abs(v))}`;
+
+export function PortfolioPanel({
+  code,
+  refreshKey,
+  onAsk,
+}: {
+  code: string | null;
+  refreshKey: string;
+  onAsk: (text: string) => void;
+}) {
+  const requestKey = code ? `${code}:${refreshKey}` : null;
+  const [result, setResult] = useState<{ key: string; data?: PortfolioResponse; error?: string } | null>(null);
+  const [range, setRange] = useState<PortfolioRange>('1m');
+  const [symbol, setSymbol] = useState('');
+  const [shares, setShares] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!code || !requestKey) return;
+    const ctrl = new AbortController();
+    fetch('/api/portfolio', { headers: { 'x-portfolio-code': code }, signal: ctrl.signal })
+      .then(async (res) => {
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error);
+        setResult({ key: requestKey, data: body as PortfolioResponse });
+      })
+      .catch((error: Error) => {
+        if (!ctrl.signal.aborted) setResult({ key: requestKey, error: error.message || 'Your portfolio couldn’t load.' });
+      });
+    return () => ctrl.abort();
+  }, [code, requestKey]);
+
+  const data = result?.data ?? null;
+  const loading = requestKey !== null && result?.key !== requestKey;
+  const perf = data?.performance ?? null;
+  const holdings = data?.holdings ?? [];
+
+  const save = async (sym: string, count: number) => {
+    if (!code || !requestKey) return;
+    setSaving(true);
+    setFormError(null);
+    try {
+      const res = await fetch('/api/portfolio', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-portfolio-code': code },
+        body: JSON.stringify({ symbol: sym, shares: count }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? 'Couldn’t save that.');
+      setResult({ key: requestKey, data: body as PortfolioResponse });
+      return true;
+    } catch (error) {
+      setFormError((error as Error).message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onAdd = async (e: FormEvent) => {
+    e.preventDefault();
+    const count = Number(shares);
+    if (!symbol.trim() || !Number.isFinite(count) || count <= 0) {
+      setFormError('Enter a ticker or name and a number of shares above 0.');
+      return;
+    }
+    const existing = holdings.find((h) => h.symbol === symbol.trim().toUpperCase());
+    if (await save(symbol.trim(), (existing?.shares ?? 0) + count)) {
+      setSymbol('');
+      setShares('');
+    }
+  };
+
+  const asOf = perf ? new Date(perf.asOf).getTime() : 0;
+  const points = perf?.series?.filter((p) => new Date(p.t).getTime() >= asOf - RANGE_DAYS[range] * 86_400_000) ?? [];
+  const period = perf?.periods.find((p) => p.range === range) ?? null;
+
+  return (
+    <Panel
+      id="portfolio"
+      eyebrow="My portfolio"
+      title={perf ? 'Your holdings' : 'Track what you own'}
+      actions={
+        perf ? <Segmented label="Portfolio period" options={RANGE_OPTIONS} value={range} onChange={setRange} /> : null
+      }
+    >
+      {perf ? (
+        <div className={`transition-opacity ${loading ? 'opacity-60' : ''}`}>
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+            <BigNumber value={perf.totalValue} prefix="$" className="text-4xl sm:text-5xl" />
+            <ChangePill value={perf.dayChangePercent} className="mb-1.5" />
+            <span className="tabular mb-1.5 text-xs text-dim">{signedMoney(perf.dayChange)} today</span>
+          </div>
+
+          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {perf.periods.map((p) => (
+              <button
+                key={p.range}
+                type="button"
+                onClick={() => setRange(p.range)}
+                aria-pressed={p.range === range}
+                className={`rounded-2xl border p-3 text-left transition-colors ${
+                  p.range === range ? 'border-accent/50 bg-panel-soft' : 'border-border hover:bg-panel-soft'
+                }`}
+              >
+                <div className="eyebrow text-[10px]">{rangeLabel(p.range)}</div>
+                <div className={`tabular mt-1 text-lg font-light ${p.change > 0 ? 'text-up' : p.change < 0 ? 'text-down' : 'text-muted'}`}>
+                  {percent(p.changePercent)}
+                </div>
+                <div className="tabular text-[11px] text-dim">{signedMoney(p.change)}</div>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-6">
+            <TrendChart
+              points={points}
+              range={range === '1w' ? '1m' : range}
+              currency="USD"
+              label={`Portfolio value over the ${rangeLabel(range)}: ${period ? percent(period.changePercent) : ''}`}
+            />
+          </div>
+
+          <ul className="mt-6 divide-y divide-border">
+            {perf.holdings.map((h) => (
+              <li key={h.symbol} className="flex items-center gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-medium tracking-wide">{h.symbol}</span>
+                    <span className="tabular text-xs text-dim">
+                      {h.shares} × {money(h.price, h.currency)}
+                    </span>
+                  </div>
+                  <div className="truncate text-xs text-muted">{h.name}</div>
+                </div>
+                <div className="text-right">
+                  <div className="tabular text-sm">{money(h.value, h.currency)}</div>
+                  <div className={`tabular text-[11px] ${(h.returns[range] ?? 0) >= 0 ? 'text-up' : 'text-down'}`}>
+                    {percent(h.returns[range])} <span className="text-dim">{range.toUpperCase()}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void save(h.symbol, 0)}
+                  aria-label={`Remove ${h.symbol}`}
+                  className="grid size-8 shrink-0 place-items-center rounded-full text-dim transition-colors hover:bg-panel-soft hover:text-down"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+          {perf.mixedCurrency ? (
+            <p className="mt-2 text-[11px] text-dim">Some holdings trade in other currencies, so the total mixes currencies.</p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="text-sm leading-relaxed text-muted">
+          {loading
+            ? 'Loading your portfolio…'
+            : result?.error
+              ? result.error
+              : 'Add the stocks or funds you own (or want to practice with). The dashboard will show how they’ve done over the past week, month, 3 months and year.'}
+        </p>
+      )}
+
+      <form onSubmit={onAdd} className="mt-5 flex flex-wrap gap-2">
+        <label className="sr-only" htmlFor="pf-symbol">
+          Ticker or name
+        </label>
+        <input
+          id="pf-symbol"
+          value={symbol}
+          onChange={(e) => setSymbol(e.target.value)}
+          placeholder="Ticker or name, e.g. VOO"
+          maxLength={60}
+          autoComplete="off"
+          className="min-w-0 flex-[2] rounded-full border border-border bg-shell px-4 py-2 text-sm placeholder:text-dim focus:border-accent/50 focus:outline-none"
+        />
+        <label className="sr-only" htmlFor="pf-shares">
+          Shares
+        </label>
+        <input
+          id="pf-shares"
+          value={shares}
+          onChange={(e) => setShares(e.target.value)}
+          placeholder="Shares"
+          inputMode="decimal"
+          className="tabular w-24 min-w-0 flex-1 rounded-full border border-border bg-shell px-4 py-2 text-sm placeholder:text-dim focus:border-accent/50 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={saving || !code}
+          className="rounded-full bg-accent px-4 py-2 text-sm font-medium text-accent-foreground transition-opacity disabled:opacity-40"
+        >
+          {saving ? 'Saving…' : 'Add'}
+        </button>
+      </form>
+      {formError ? <p className="mt-2 text-xs text-down">{formError}</p> : null}
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <p className="text-[11px] text-dim">Tracking only. This app never buys or sells anything.</p>
+        {perf ? (
+          <button
+            type="button"
+            onClick={() => onAsk('How is my portfolio doing?')}
+            className="rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground"
+          >
+            Explain my portfolio
+          </button>
+        ) : null}
+      </div>
+
+      <VoiceOsLink code={code} />
+    </Panel>
+  );
+}
+
+function VoiceOsLink({ code }: { code: string | null }) {
+  const [revealed, setRevealed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [other, setOther] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const copy = async () => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setRevealed(true);
+    }
+  };
+
+  const useOther = (e: FormEvent) => {
+    e.preventDefault();
+    if (setPortfolioCode(other)) {
+      setOther('');
+      setError(null);
+    } else {
+      setError('That doesn’t look like a link code.');
+    }
+  };
+
+  return (
+    <details className="group mt-4 rounded-2xl bg-panel-soft/60 px-4 py-3">
+      <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted">
+        <span>Connect VoiceOS or another device</span>
+        <span className="text-dim transition-transform group-open:rotate-45">+</span>
+      </summary>
+      <div className="mt-3 space-y-3 text-xs leading-relaxed text-muted">
+        <p>
+          Your private link code lets the terminal-x26 VoiceOS plugin read this portfolio and switch this dashboard when you
+          say things like “pull up my portfolio”. Paste it into the plugin’s setup in VoiceOS. Keep it private: anyone with
+          it can see your holdings.
+        </p>
+        <div className="flex items-center gap-2">
+          <code className="tabular min-w-0 flex-1 truncate rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] text-silver">
+            {code ? (revealed ? code : `${'•'.repeat(14)}${code.slice(-4)}`) : '…'}
+          </code>
+          <button type="button" onClick={() => setRevealed((v) => !v)} className="rounded-full border border-border px-3 py-2 hover:text-foreground">
+            {revealed ? 'Hide' : 'Show'}
+          </button>
+          <button type="button" onClick={() => void copy()} className="rounded-full bg-accent px-3 py-2 font-medium text-accent-foreground">
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+        <form onSubmit={useOther} className="flex items-center gap-2">
+          <input
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            placeholder="Use a code from another device"
+            aria-label="Link code from another device"
+            className="min-w-0 flex-1 rounded-full border border-border bg-shell px-3 py-2 font-mono text-[11px] placeholder:font-sans placeholder:text-dim focus:outline-none"
+          />
+          <button type="submit" className="rounded-full border border-border px-3 py-2 hover:text-foreground">
+            Use
+          </button>
+        </form>
+        {error ? <p className="text-down">{error}</p> : null}
+      </div>
+    </details>
+  );
+}

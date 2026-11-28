@@ -1,6 +1,19 @@
 # terminal-x26
 
-Shared repo for the team. Code lives on GitHub, deploys run on Vercel.
+A voice-first stock market dashboard that makes investing easier to understand for students. Ask a question out loud ("how is the market today?", "pull up my portfolio") and the app gathers live data, shows it on the dashboard, and explains it in plain English.
+
+Live: https://terminal-x26.vercel.app · Not financial advice: the app explains and tracks, it never buys or sells anything.
+
+## How it works
+
+| Piece | What it does |
+| --- | --- |
+| Dashboard (`app/page.tsx`, `components/`) | Next.js 16 page: index tiles, a portfolio panel, a trend chart, today's movers, and headlines or lookups. Dark theme in `app/globals.css`. |
+| Voice in the browser (`components/use-speech.ts`) | The orb uses the browser's Web Speech API (Chrome, Edge, Safari) to turn speech into a question and can read answers aloud. |
+| AI assistant (`lib/agent/`, `app/api/chat`) | An AI SDK `ToolLoopAgent` on Vercel AI Gateway (`anthropic/claude-haiku-5.5`). It calls market and portfolio tools, and each tool result also updates a dashboard panel. |
+| Market data (`lib/market/`) | Yahoo Finance via [yahoo-finance2](https://github.com/gadicc/yahoo-finance2) (no key), with Finnhub as a backup when `FINNHUB_API_KEY` is set. Cached for 1–60 minutes in Vercel Runtime Cache. |
+| Portfolio (`lib/portfolio/`, `app/api/portfolio`) | Holdings (ticker + shares) saved in Upstash Redis under a private random link code that each browser creates. Shows value plus 1W/1M/3M/1Y performance from daily closes. |
+| VoiceOS (`voiceos/`, `app/api/mcp`, `app/api/link`) | A VoiceOS plugin. VoiceOS calls the app's MCP server; with your link code, the dashboard you have open switches to show the answer. See [voiceos/README.md](voiceos/README.md). |
 
 ## How deploys work
 
@@ -18,36 +31,39 @@ Shared repo for the team. Code lives on GitHub, deploys run on Vercel.
 ```sh
 git clone https://github.com/larplarp67/terminal-x26.git
 cd terminal-x26
-```
-
 npm install
-```
-
-To run Vercel commands locally, install the CLI and link the project:
-
-```sh
 npm install --global vercel@latest
 vercel link --project terminal-x26
-vercel dev
+vercel env pull .env.local
+npm run dev
 ```
 
-On Windows, `vercel dev` needs Developer Mode turned on (Settings → System → For developers), because it creates symlinks.
+Open http://localhost:3000. `vercel env pull` brings down the AI Gateway token (`VERCEL_OIDC_TOKEN`, valid about 12 hours; pull again when it expires) and the Upstash Redis settings (`KV_REST_API_URL`, `KV_REST_API_TOKEN`). Never commit `.env.local`.
 
-## Project layout
+Before pushing, run `npx tsc --noEmit` and `npm run lint`.
 
-| Path | What it is |
-| --- | --- |
-| `src/index.ts` | Hono app, run as a Vercel Function. It serves the landing page at `/` and the JSON API under `/api`. |
-| `public/` | (Optional) Static files such as images, served from Vercel's CDN at their file path. Create it when you need it. |
-| `vercel.json` | Tells Vercel this is a Hono project. |
+## Environment variables
 
-When you add a real frontend (Next.js, Vite and so on), deploy it next to this backend with [Vercel Services](https://vercel.com/docs/services).
+| Name | Needed for | Set by |
+| --- | --- | --- |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Saving portfolios and the VoiceOS dashboard link | Upstash integration (already connected) |
+| `VERCEL_OIDC_TOKEN` | AI Gateway auth | Vercel automatically |
+| `AI_GATEWAY_MODEL` | Optional: a different model ID from https://ai-gateway.vercel.sh/v1/models | You, with `vercel env add` |
+| `FINNHUB_API_KEY` | Optional backup data source (free key at finnhub.io) | You, with `vercel env add FINNHUB_API_KEY` |
+
+AI Gateway only answers after a credit card is on file for the Vercel team (this unlocks the free monthly credits). Until then the assistant shows a "not switched on yet" message, and the dashboard data still works.
 
 ## API
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/health` | `{ status, time, env }`, where `env` is `production`, `preview` or `local` |
-| `GET /api/hello?name=you` | `{ message: "Hello, you!" }` |
-
-Add routes in `src/index.ts`. Run `npm run typecheck` before pushing.
+| `POST /api/chat` | AI assistant stream (used by the dashboard) |
+| `GET /api/market/overview` | Indexes, movers, market state |
+| `GET /api/market/history?symbol=^GSPC&range=1m` | Price history (`1w` `1m` `3m` `6m` `1y` `5y`) |
+| `GET /api/market/quote?symbols=AAPL,VOO` | Live quotes (up to 6) |
+| `GET /api/market/news?q=apple` | Headlines (omit `q` for market news) |
+| `GET /api/market/trending` | Trending tickers |
+| `GET/POST /api/portfolio` | Your holdings and performance; header `x-portfolio-code` |
+| `GET /api/link` | Latest VoiceOS "show me…" command for your dashboard; header `x-portfolio-code` |
+| `POST /api/mcp` | MCP server (Streamable HTTP) used by VoiceOS |
+| `GET /api/health` | `{ status, time, env }` |

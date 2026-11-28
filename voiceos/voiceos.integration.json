@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 1,
+  "id": "app.terminalx26.market",
+  "version": "1.0.0",
+  "name": "terminal-x26",
+  "summary": "Live stock market data and your terminal-x26 portfolio, explained for students.",
+  "description": "Ask about the stock market out loud. Answers use live Yahoo Finance data from the terminal-x26 web app, and your open terminal-x26 dashboard switches to show the same thing.\n\n- \"How is the market today\" shows the major indexes, today's movers and the latest headlines.\n- \"Pull up my portfolio\" shows your saved holdings and how they did over the past week, month, 3 months and year.\n\nFor learning only. This is not financial advice, and nothing is ever bought or sold.",
+  "publisher": {
+    "id": "terminalx26",
+    "name": "terminal-x26 team",
+    "url": "https://github.com/larplarp67/terminal-x26"
+  },
+  "icon": "icon.svg",
+  "homepage": "https://terminal-x26.vercel.app",
+  "repository": "https://github.com/larplarp67/terminal-x26",
+  "runtime": {
+    "kind": "local-mcp",
+    "command": "node",
+    "args": ["bridge.mjs"]
+  },
+  "auth": {
+    "kind": "apiKey",
+    "fields": [
+      {
+        "key": "TERMINAL_X26_LINK_CODE",
+        "label": "Dashboard link code",
+        "secret": true,
+        "required": false,
+        "placeholder": "From My portfolio → Connect VoiceOS"
+      }
+    ]
+  },
+  "preferences": [
+    {
+      "name": "TERMINAL_X26_URL",
+      "title": "Dashboard address",
+      "description": "Where the terminal-x26 web app runs. Change only for local testing.",
+      "type": "text",
+      "default": "https://terminal-x26.vercel.app"
+    }
+  ],
+  "permissions": [{ "kind": "network", "domains": ["terminal-x26.vercel.app"] }],
+  "tools": [
+    {
+      "name": "market_overview",
+      "title": "How is the market today",
+      "description": "How the US stock market is doing right now: S&P 500, Dow, Nasdaq, Russell 2000 and VIX, whether the market is open, today's biggest gainers, losers and most traded stocks, and the latest market headlines. Use for 'how is the market today', 'is the market up', 'what happened in stocks today'.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "my_portfolio",
+      "title": "Pull up my portfolio",
+      "description": "The student's own portfolio saved in the terminal-x26 dashboard: total value, today's change, and performance over the past week, month, 3 months and year, plus each holding. Also opens the portfolio on their dashboard. Use for 'pull up my portfolio', 'how is my portfolio doing', 'how did my stocks do this month'.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "stock_quote",
+      "title": "Look up a stock or fund",
+      "description": "Live price and key facts for one stock, ETF, mutual fund, index or crypto. Accepts a ticker (AAPL, VOO, BTC-USD) or a name (Apple, Vanguard S&P 500).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Ticker symbol or company/fund name" }
+        },
+        "required": ["symbol"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "price_history",
+      "title": "How has it done over time",
+      "description": "How a stock, fund or index moved over a period, e.g. 'how has Tesla done this year' or 'the S&P 500 over 5 years'. Accepts a ticker or a name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Ticker symbol or company/fund name" },
+          "range": { "type": "string", "enum": ["1w", "1m", "3m", "6m", "1y", "5y"], "default": "1y", "description": "Time period" }
+        },
+        "required": ["symbol"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "market_movers",
+      "title": "Today's biggest movers",
+      "description": "Today's biggest percentage gainers, biggest losers, or most traded US stocks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["gainers", "losers", "most_active"], "default": "gainers" }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "market_news",
+      "title": "Market news",
+      "description": "Recent financial news headlines, for the whole market or about one company or topic.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "maxLength": 80, "description": "Company, ticker or topic. Omit for general market news." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "trending_stocks",
+      "title": "What's trending",
+      "description": "The stocks and coins people are searching for and talking about most right now.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ],
+  "intents": [
+    {
+      "name": "market_today",
+      "tool": "market_overview",
+      "description": "How the whole stock market is doing today, with the latest headlines. Not for one company or the student's own portfolio.",
+      "utterances": {
+        "en": [
+          "How is the market today",
+          "How is the stock market doing",
+          "Is the market up today",
+          "What happened in stocks today",
+          "Give me a market update"
+        ]
+      },
+      "response": { "en": "Checking the market." }
+    },
+    {
+      "name": "my_portfolio",
+      "tool": "my_portfolio",
+      "description": "Show the student's own saved portfolio and how it has done. Not for market-wide questions.",
+      "utterances": {
+        "en": [
+          "Pull up my portfolio",
+          "How is my portfolio doing",
+          "Show my portfolio",
+          "How are my stocks doing",
+          "How did my portfolio do this month"
+        ]
+      },
+      "response": { "en": "Pulling up your portfolio." }
+    },
+    {
+      "name": "stock_price",
+      "tool": "stock_quote",
+      "description": "The live price of one stock, fund or coin.",
+      "utterances": {
+        "en": ["What's the price of {symbol}", "How is {symbol} doing today", "Look up {symbol}"]
+      },
+      "slots": {
+        "symbol": { "type": "string", "required": true, "examples": ["Apple", "VOO", "Tesla", "Bitcoin"] }
+      },
+      "response": { "en": "Looking it up." }
+    },
+    {
+      "name": "top_gainers",
+      "tool": "market_movers",
+      "description": "Today's biggest percentage gainers.",
+      "utterances": { "en": ["What are today's biggest gainers", "Which stocks are up the most today"] },
+      "fixedArgs": { "kind": "gainers" },
+      "response": { "en": "Finding today's biggest gainers." }
+    },
+    {
+      "name": "top_losers",
+      "tool": "market_movers",
+      "description": "Today's biggest percentage losers.",
+      "utterances": { "en": ["What are today's biggest losers", "Which stocks are down the most today"] },
+      "fixedArgs": { "kind": "losers" },
+      "response": { "en": "Finding today's biggest losers." }
+    },
+    {
+      "name": "market_news",
+      "tool": "market_news",
+      "description": "The latest general stock market headlines.",
+      "utterances": { "en": ["What's the latest market news", "Show me stock market news"] },
+      "response": { "en": "Getting the latest headlines." }
+    },
+    {
+      "name": "trending",
+      "tool": "trending_stocks",
+      "description": "Which stocks and coins are trending right now.",
+      "utterances": { "en": ["What stocks are trending", "What's trending in the market"] },
+      "response": { "en": "Checking what's trending." }
+    }
+  ],
+  "asr": {
+    "vocabulary": ["S&P 500", "Nasdaq", "Dow Jones", "Russell 2000", "VIX", "ETF", "index fund", "terminal x26", "VOO", "portfolio"]
+  }
+}

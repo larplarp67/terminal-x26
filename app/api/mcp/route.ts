@@ -1,0 +1,328 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createMcpHandler } from 'mcp-handler';
+import { z } from 'zod';
+import {
+  getMarketOverview,
+  getMovers,
+  getNews,
+  getPriceHistory,
+  getQuotes,
+  getTrending,
+  searchSymbols,
+} from '@/lib/market';
+import type { Quote } from '@/lib/market/types';
+import { compact, marketStateLabel, money, number, percent, timeAgo } from '@/lib/format';
+import { loadPortfolio, summarizeForModel } from '@/lib/portfolio/service';
+import { isValidCode, pushCommand } from '@/lib/portfolio/store';
+import type { DashboardCommand } from '@/lib/portfolio/types';
+import { clip, delta, glanceResult, toneOf } from '@/lib/voiceos/glance';
+
+// Market data and the student's portfolio over MCP (Streamable HTTP). The VoiceOS plugin in
+// /voiceos runs a tiny local bridge that forwards here with an `x-portfolio-code` header.
+// No LLM runs here: VoiceOS's own agent reads the JSON and speaks the answer.
+//
+// With a link code, every tool also tells the dashboard open in the student's browser to
+// show the same thing (see /api/link), so "pull up my portfolio" changes the screen too.
+
+const linkCode = new AsyncLocalStorage<string | null>();
+
+/** Best effort: the voice answer must not fail because the dashboard link did. */
+async function showOnDashboard(command: DashboardCommand) {
+  const code = linkCode.getStore();
+  if (!code) return;
+  try {
+    await pushCommand(code, command);
+  } catch (error) {
+    console.error('[api/mcp] dashboard link failed', error);
+  }
+}
+
+const NOTE =
+  'Audience: students new to investing. Explain terms in plain words, mention when the data is from, ' +
+  'and do not tell the user to buy, sell or hold anything. This is educational, not financial advice.';
+
+const TICKER = /^[\^A-Za-z0-9.=-]{1,12}$/;
+
+/** Accept a ticker ("AAPL") or a name ("apple", "vanguard s&p 500"). */
+async function resolveSymbol(input: string): Promise<string | null> {
+  const text = input.trim();
+  if (TICKER.test(text) && text === text.toUpperCase()) return text;
+  const { matches } = await searchSymbols(text);
+  return matches[0]?.symbol ?? (TICKER.test(text) ? text.toUpperCase() : null);
+}
+
+const quoteRow = (q: Quote) => ({
+  title: clip(q.symbol, 60),
+  subtitle: clip(q.name || q.symbol, 72),
+  trailing: clip(`${money(q.price, q.currency)} ${delta(q.changePercent) ?? ''}`, 24),
+});
+
+const handler = createMcpHandler(
+  (server) => {
+    server.registerTool(
+      'market_overview',
+      {
+        title: 'How is the market today',
+        description:
+          'How the US stock market is doing right now: S&P 500, Dow, Nasdaq, Russell 2000 and VIX, whether the market is open, ' +
+          "today's biggest gainers, losers and most traded stocks, and the latest market headlines. " +
+          "Use for 'how is the market today', 'is the market up', 'what happened in stocks today'.",
+        inputSchema: z.object({}),
+      },
+      async () => {
+        const [data, news] = await Promise.all([
+          getMarketOverview(),
+          getNews(null, 5).catch(() => null),
+          showOnDashboard({ kind: 'market' }),
+        ]);
+        const { label } = marketStateLabel(data.marketState);
+        const main = data.indices.filter((i) => ['^GSPC', '^IXIC', '^DJI'].includes(i.symbol));
+        const headlines = (news?.items ?? []).map((n) => ({ title: n.title, publisher: n.publisher, publishedAt: n.publishedAt }));
+        return glanceResult({ ...data, headlines, note: NOTE }, [
+          { type: 'header', icon: 'chart', title: 'Stock market', trailing: clip(label, 40) },
+          {
+            type: 'stats',
+            items: main.map((i) => ({
+              label: clip(i.label, 48),
+              value: clip(number(i.price), 20),
+              delta: delta(i.changePercent),
+              tone: toneOf(i.changePercent),
+            })),
+          },
+          ...(headlines.length
+            ? [
+                {
+                  type: 'list' as const,
+                  header: 'Latest headlines',
+                  rows: headlines.slice(0, 3).map((n) => ({
+                    title: clip(n.title, 60),
+                    subtitle: clip([n.publisher, timeAgo(n.publishedAt)].filter(Boolean).join(' · ') || 'News', 72),
+                  })),
+                },
+              ]
+            : data.gainers.length
+              ? [{ type: 'list' as const, header: 'Biggest gainers', rows: data.gainers.slice(0, 3).map(quoteRow) }]
+              : []),
+        ]);
+      },
+    );
+
+    server.registerTool(
+      'stock_quote',
+      {
+        title: 'Look up a stock or fund',
+        description:
+          'Live price and key facts for one stock, ETF, mutual fund, index or crypto. Accepts a ticker (AAPL, VOO, BTC-USD) or a name (Apple, Vanguard S&P 500).',
+        inputSchema: z.object({
+          symbol: z.string().min(1).max(80).describe('Ticker symbol or company/fund name'),
+        }),
+      },
+      async ({ symbol }) => {
+        const resolved = await resolveSymbol(symbol);
+        const q = resolved ? (await getQuotes([resolved])).quotes[0] : undefined;
+        if (!q) {
+          return glanceResult({ error: `No match for "${symbol}".`, note: NOTE }, [
+            { type: 'header', icon: 'dollar', title: clip(`No match for ${symbol}`, 60) },
+          ]);
+        }
+        await showOnDashboard({ kind: 'quote', symbols: [q.symbol] });
+        const range =
+          q.fiftyTwoWeekLow != null && q.fiftyTwoWeekHigh != null
+            ? `${money(q.fiftyTwoWeekLow)}–${money(q.fiftyTwoWeekHigh)}`
+            : null;
+        return glanceResult({ quote: q, note: NOTE }, [
+          { type: 'header', icon: 'dollar', title: clip(q.name, 60), trailing: clip(q.symbol, 40) },
+          {
+            type: 'stats',
+            items: [
+              { label: 'Price', value: clip(money(q.price, q.currency), 20), delta: delta(q.changePercent), tone: toneOf(q.changePercent) },
+              ...(range ? [{ label: '52-week range', value: clip(range, 20) }] : []),
+              ...(q.marketCap != null ? [{ label: 'Market cap', value: clip(compact(q.marketCap, '$'), 20) }] : []),
+            ].slice(0, 3),
+          },
+        ]);
+      },
+    );
+
+    server.registerTool(
+      'price_history',
+      {
+        title: 'How has it done over time',
+        description:
+          "How a stock, fund or index moved over a period, e.g. 'how has Tesla done this year' or 'the S&P 500 over 5 years'. Accepts a ticker or a name.",
+        inputSchema: z.object({
+          symbol: z.string().min(1).max(80).describe('Ticker symbol or company/fund name'),
+          range: z.enum(['1w', '1m', '3m', '6m', '1y', '5y']).default('1y').describe('Time period'),
+        }),
+      },
+      async ({ symbol, range }) => {
+        const resolved = await resolveSymbol(symbol);
+        if (!resolved) {
+          return glanceResult({ error: `No match for "${symbol}".`, note: NOTE }, [
+            { type: 'header', icon: 'chart', title: clip(`No match for ${symbol}`, 60) },
+          ]);
+        }
+        const [data] = await Promise.all([
+          getPriceHistory(resolved, range),
+          showOnDashboard({ kind: 'history', symbol: resolved, range }),
+        ]);
+        const closes = data.points.map((p) => p.close);
+        return glanceResult({ ...data, points: undefined, pointCount: closes.length, note: NOTE }, [
+          { type: 'header', icon: 'chart', title: clip(data.name, 60), trailing: clip(`${data.symbol} · ${range}`, 40) },
+          ...(closes.length >= 2
+            ? [
+                {
+                  type: 'line' as const,
+                  points: closes.slice(-60),
+                  start: clip(range === '1w' ? '1 week ago' : `${range} ago`, 16),
+                  end: 'Now',
+                  unit: data.currency === 'USD' ? '$' : undefined,
+                  tone: toneOf(data.changePercent),
+                },
+              ]
+            : []),
+          {
+            type: 'stats',
+            items: [
+              { label: 'Change', value: clip(percent(data.changePercent), 20), tone: toneOf(data.changePercent) },
+              { label: 'Now', value: clip(money(data.endPrice, data.currency), 20) },
+            ],
+          },
+        ]);
+      },
+    );
+
+    server.registerTool(
+      'market_movers',
+      {
+        title: "Today's biggest movers",
+        description: "Today's biggest percentage gainers, biggest losers, or most traded US stocks.",
+        inputSchema: z.object({
+          kind: z.enum(['gainers', 'losers', 'most_active']).default('gainers'),
+        }),
+      },
+      async ({ kind }) => {
+        const [data] = await Promise.all([getMovers(kind, 5), showOnDashboard({ kind: 'movers', moverKind: kind })]);
+        const title = { gainers: 'Biggest gainers', losers: 'Biggest losers', most_active: 'Most traded' }[kind];
+        return glanceResult(
+          { ...data, note: `${NOTE} Big one-day movers are often small, risky companies.` },
+          [
+            { type: 'header', icon: 'list', title: `${title} today` },
+            ...(data.quotes.length ? [{ type: 'list' as const, rows: data.quotes.slice(0, 6).map(quoteRow) }] : []),
+          ],
+        );
+      },
+    );
+
+    server.registerTool(
+      'market_news',
+      {
+        title: 'Market news',
+        description: 'Recent financial news headlines, for the whole market or about one company or topic.',
+        inputSchema: z.object({
+          query: z.string().max(80).optional().describe('Company, ticker or topic. Omit for general market news.'),
+        }),
+      },
+      async ({ query }) => {
+        const [data] = await Promise.all([
+          getNews(query ?? null, 5),
+          showOnDashboard({ kind: 'news', query: query?.trim() || null }),
+        ]);
+        return glanceResult({ ...data, note: NOTE }, [
+          { type: 'header', icon: 'file', title: clip(query ? `News: ${query}` : 'Market news', 60) },
+          ...(data.items.length
+            ? [
+                {
+                  type: 'list' as const,
+                  rows: data.items.slice(0, 5).map((n) => ({
+                    title: clip(n.title, 60),
+                    subtitle: clip([n.publisher, timeAgo(n.publishedAt)].filter(Boolean).join(' · ') || 'News', 72),
+                  })),
+                },
+              ]
+            : []),
+        ]);
+      },
+    );
+
+    server.registerTool(
+      'trending_stocks',
+      {
+        title: "What's trending",
+        description: 'The stocks and coins people are searching for and talking about most right now.',
+        inputSchema: z.object({}),
+      },
+      async () => {
+        const [data] = await Promise.all([getTrending(), showOnDashboard({ kind: 'trending' })]);
+        return glanceResult(
+          { ...data, note: `${NOTE} Trending means popular, not a good investment.` },
+          [
+            { type: 'header', icon: 'sparkle', title: 'Trending right now' },
+            ...(data.quotes.length ? [{ type: 'list' as const, rows: data.quotes.slice(0, 6).map(quoteRow) }] : []),
+          ],
+        );
+      },
+    );
+
+    server.registerTool(
+      'my_portfolio',
+      {
+        title: 'Pull up my portfolio',
+        description:
+          "The student's own portfolio saved in the terminal-x26 dashboard: total value, today's change, and performance over the past " +
+          "week, month, 3 months and year, plus each holding. Also opens the portfolio on their dashboard. Use for 'pull up my portfolio', " +
+          "'how is my portfolio doing', 'how did my stocks do this month'.",
+        inputSchema: z.object({}),
+      },
+      async () => {
+        const code = linkCode.getStore();
+        if (!code) {
+          const error =
+            'No dashboard is linked. Open the terminal-x26 dashboard, copy the link code from My portfolio → Connect VoiceOS, and paste it into this plugin’s settings in VoiceOS.';
+          return glanceResult({ error, note: NOTE }, [{ type: 'header', icon: 'star', title: 'Link your dashboard first' }]);
+        }
+        const [state] = await Promise.all([loadPortfolio(code), showOnDashboard({ kind: 'portfolio' })]);
+        const summary = summarizeForModel(state);
+        const p = state.performance;
+        if (!p) {
+          return glanceResult({ ...summary, guidance: NOTE }, [
+            { type: 'header', icon: 'star', title: 'Your portfolio is empty' },
+          ]);
+        }
+        const byRange = Object.fromEntries(p.periods.map((x) => [x.range, x]));
+        return glanceResult({ ...summary, guidance: NOTE }, [
+          { type: 'header', icon: 'star', title: 'My portfolio', trailing: clip(money(p.totalValue), 40) },
+          {
+            type: 'stats',
+            items: [
+              { label: 'Today', value: clip(money(p.dayChange), 20), delta: delta(p.dayChangePercent), tone: toneOf(p.dayChange) },
+              { label: 'Past month', value: clip(money(byRange['1m'].change), 20), delta: delta(byRange['1m'].changePercent), tone: toneOf(byRange['1m'].change) },
+              { label: 'Past year', value: clip(money(byRange['1y'].change), 20), delta: delta(byRange['1y'].changePercent), tone: toneOf(byRange['1y'].change) },
+            ],
+          },
+          {
+            type: 'list',
+            rows: p.holdings.slice(0, 6).map((h) => ({
+              title: clip(h.symbol, 60),
+              subtitle: clip(`${h.shares} × ${money(h.price, h.currency)}`, 72),
+              trailing: clip(`${money(h.value, h.currency)} ${delta(h.dayChangePercent) ?? ''}`, 24),
+            })),
+          },
+        ]);
+      },
+    );
+  },
+  {
+    serverInfo: { name: 'terminal-x26-market', version: '1.0.0' },
+    instructions: NOTE,
+  },
+);
+
+/** Run the MCP handler with the caller's link code available to tools. */
+function withLinkCode(request: Request) {
+  const code = request.headers.get('x-portfolio-code');
+  return linkCode.run(isValidCode(code) ? code : null, () => handler(request));
+}
+
+export const maxDuration = 30;
+export { withLinkCode as GET, withLinkCode as POST, withLinkCode as DELETE };

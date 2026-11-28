@@ -1,15 +1,35 @@
 {
   "name": "terminal-x26",
+  "version": "0.1.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "typecheck": "tsc"
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
   },
   "dependencies": {
-    "hono": "^4.13.23"
+    "@ai-sdk/react": "^4.0.189",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@upstash/redis": "^1.41.1",
+    "@vercel/functions": "^3.12.0",
+    "ai": "^7.0.184",
+    "mcp-handler": "^2.4.0",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "server-only": "^0.0.1",
+    "yahoo-finance2": "^4.0.6",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "typescript": "^5.9.3"
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
   }
 }
