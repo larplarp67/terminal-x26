@@ -15,6 +15,7 @@ app.get('/health', (c) =>
     time: new Date().toISOString(),
     env: process.env.VERCEL_ENV ?? 'local',
     hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
+    hasFmpKey: Boolean(process.env.FMP_API_KEY),
   }),
 );
 
@@ -58,14 +59,93 @@ const DEMO: Record<string, Ticker> = {
 
 const NAMES: Record<string, string> = {
   shopify: 'SHOP', lightspeed: 'LSPD', nvidia: 'NVDA', apple: 'AAPL',
-  microsoft: 'MSFT', tesla: 'TSLA',
+  microsoft: 'MSFT', tesla: 'TSLA', amazon: 'AMZN', google: 'GOOGL', alphabet: 'GOOGL',
+  meta: 'META', facebook: 'META', netflix: 'NFLX', amd: 'AMD', intel: 'INTC',
+  spotify: 'SPOT', uber: 'UBER', airbnb: 'ABNB', palantir: 'PLTR', coinbase: 'COIN',
+  costco: 'COST', walmart: 'WMT', disney: 'DIS', nike: 'NKE', starbucks: 'SBUX',
 };
+
+// ---------------------------------------------------------------------------
+// LIVE fundamentals from Financial Modeling Prep (needs FMP_API_KEY in Vercel).
+// Reads price, P/E, profit margin and revenue growth from the internet on every request.
+// ---------------------------------------------------------------------------
+type Live = Partial<Pick<Ticker, 'name' | 'price' | 'revenueGrowth' | 'margin' | 'pe'>>;
+
+const FMP = 'https://financialmodelingprep.com/stable';
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const pick = (o: any, keys: string[]) => {
+  for (const k of keys) if (num(o?.[k]) !== undefined) return o[k] as number;
+  return undefined;
+};
+const round = (v?: number) => (v === undefined ? undefined : Math.round(v * 10) / 10);
+
+async function fmp(path: string): Promise<any> {
+  const key = process.env.FMP_API_KEY;
+  if (!key) return null;
+  try {
+    const sep = path.includes('?') ? '&' : '?';
+    const res = await fetch(`${FMP}/${path}${sep}apikey=${key}`, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return Array.isArray(json) ? json[0] : json;
+  } catch {
+    return null;
+  }
+}
+
+async function liveFundamentals(symbol: string): Promise<Live> {
+  const [quote, ratios, growth] = await Promise.all([
+    fmp(`quote?symbol=${symbol}`),
+    fmp(`ratios-ttm?symbol=${symbol}`),
+    fmp(`financial-growth?symbol=${symbol}&limit=1`),
+  ]);
+  const margin = pick(ratios, ['netProfitMarginTTM', 'netProfitMargin']);
+  const growthPct = pick(growth, ['revenueGrowth', 'growthRevenue']);
+  return {
+    name: typeof quote?.name === 'string' ? quote.name : undefined,
+    price: pick(quote, ['price']),
+    pe: round(pick(ratios, ['priceToEarningsRatioTTM', 'peRatioTTM']) ?? pick(quote, ['pe'])),
+    // FMP returns these as decimals (0.24 = 24%)
+    margin: round(margin === undefined ? undefined : margin * 100),
+    revenueGrowth: round(growthPct === undefined ? undefined : growthPct * 100),
+  };
+}
+
+// Bull/bear points for companies not in the demo list, written by Claude from the live numbers.
+async function aiPoints(t: Ticker): Promise<{ bull: string[]; bear: string[] } | null> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
+        max_tokens: 300,
+        messages: [{ role: 'user', content:
+          `For ${t.name} (${t.symbol}), give 3 short bull points and 3 short bear points (max 6 words each) for a beginner investor. ` +
+          `Do not state any numbers. Reply ONLY with JSON: {"bull":[...],"bear":[...]}` }],
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const text: string = json?.content?.[0]?.text ?? '';
+    const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    return Array.isArray(parsed.bull) && Array.isArray(parsed.bear) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 function findTickers(query: string): string[] {
   const q = query.toLowerCase();
   const found = new Set<string>();
-  for (const [name, sym] of Object.entries(NAMES)) if (q.includes(name)) found.add(sym);
+  for (const [name, sym] of Object.entries(NAMES)) if (new RegExp(`\\b${name}\\b`).test(q)) found.add(sym);
   for (const sym of Object.keys(DEMO)) if (new RegExp(`\\b${sym}\\b`, 'i').test(query)) found.add(sym);
+  // Typed tickers like "PLTR" or "$AMD" (all caps) work for any US stock once live data is on.
+  const STOP = new Set(['I', 'A', 'AI', 'PE', 'P', 'E', 'US', 'CEO', 'EPS', 'IPO', 'ETF', 'AND', 'VS', 'OK', 'Q1', 'Q2', 'Q3', 'Q4']);
+  for (const m of query.matchAll(/\$?\b([A-Z]{2,5})\b/g)) if (!STOP.has(m[1])) found.add(m[1]);
   return [...found];
 }
 
@@ -97,7 +177,11 @@ function templateVerdict(t: Ticker[], w: Record<string, string | undefined>): st
     return `${x.name} is growing revenue ${x.revenueGrowth}% with a ${x.margin}% margin, trading at ${x.pe}x earnings.`;
   }
   const name = (s?: string) => t.find((x) => x.symbol === s)?.name ?? s;
-  return `${name(w.revenueGrowth)} is growing fastest, ${name(w.margin)} keeps the most profit per dollar of sales, and ${name(w.pe)} is the cheapest on a P/E basis.`;
+  const labels: Record<string, string> = { revenueGrowth: 'is growing fastest', margin: 'keeps the most profit per dollar of sales', pe: 'is the cheapest on a P/E basis' };
+  const byWinner = new Map<string, string[]>();
+  for (const [metric, sym] of Object.entries(w)) if (sym) byWinner.set(sym, [...(byWinner.get(sym) ?? []), labels[metric]]);
+  const parts = [...byWinner].map(([sym, l]) => `${name(sym)} ${l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0]}`);
+  return parts.join('; ') + '.';
 }
 
 // Ask Claude for a plain-English verdict. It only sees our numbers, so it can't invent figures.
@@ -138,14 +222,39 @@ app.post('/analyze', async (c) => {
   // "Now add Apple" -> keep the previous comparison and add the new one.
   if (/\b(add|also|include|plus)\b/i.test(query) && previous.length) symbols = [...new Set([...previous, ...symbols])];
   if (symbols.length === 0) symbols = previous.length ? previous : ['SHOP', 'LSPD'];
-  symbols = symbols.filter((s) => DEMO[s]).slice(0, 4);
+  const liveOn = Boolean(process.env.FMP_API_KEY);
+  // Without live data we can only show the demo companies.
+  if (!liveOn) symbols = symbols.filter((s) => DEMO[s]);
+  symbols = symbols.slice(0, 4);
+  if (symbols.length === 0) symbols = ['SHOP', 'LSPD'];
 
-  const tickers: Ticker[] = await Promise.all(
+  const results = await Promise.all(
     symbols.map(async (s) => {
-      const p = await livePrice(s);
-      return { ...DEMO[s], price: p ?? DEMO[s].price };
+      const live: Live = liveOn ? await liveFundamentals(s) : {};
+      if (live.price === undefined) live.price = (await livePrice(s)) ?? undefined;
+      const demo = DEMO[s];
+      if (!demo && live.price === undefined) return null; // unknown symbol, no data at all
+      const fields = ['price', 'revenueGrowth', 'margin', 'pe'] as const;
+      const t: Ticker = {
+        symbol: s,
+        name: live.name ?? demo?.name ?? s,
+        price: live.price ?? demo?.price ?? 0,
+        revenueGrowth: live.revenueGrowth ?? demo?.revenueGrowth ?? 0,
+        margin: live.margin ?? demo?.margin ?? 0,
+        pe: live.pe ?? demo?.pe ?? 0,
+        bull: demo?.bull ?? [],
+        bear: demo?.bear ?? [],
+      };
+      if (!demo) {
+        const pts = await aiPoints(t);
+        if (pts) { t.bull = pts.bull.slice(0, 3); t.bear = pts.bear.slice(0, 3); }
+      }
+      const liveFields = fields.filter((f) => live[f] !== undefined);
+      return { ...t, liveFields, dataSource: liveFields.length === fields.length ? 'live' : liveFields.length ? 'partly live' : 'sample' };
     }),
   );
+  const tickers = results.filter((t): t is NonNullable<typeof t> => t !== null);
+  symbols = tickers.map((t) => t.symbol);
 
   const winnerByMetric = winners(tickers);
   const verdict = (await aiVerdict(query, tickers, winnerByMetric)) ?? templateVerdict(tickers, winnerByMetric);
@@ -155,8 +264,14 @@ app.post('/analyze', async (c) => {
     winnerByMetric,
     verdict,
     sources: symbols.map((s) => `https://finance.yahoo.com/quote/${s}`),
-    supported: Object.keys(DEMO),
+    dataSource: tickers.every((t) => t.dataSource === 'live') ? 'live' : tickers.some((t) => t.dataSource !== 'sample') ? 'partly live' : 'sample',
   });
+});
+
+// Quick check that live data works: /api/debug/NVDA
+app.get('/debug/:symbol', async (c) => {
+  const s = c.req.param('symbol').toUpperCase();
+  return c.json({ hasFmpKey: Boolean(process.env.FMP_API_KEY), symbol: s, live: await liveFundamentals(s), yahooPrice: await livePrice(s) });
 });
 
 app.notFound((c) => c.json({ error: 'Not found', path: c.req.path }, 404));
