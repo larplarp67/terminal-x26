@@ -433,6 +433,16 @@ app.post('/analyze', async (c) => {
         bull: demo?.bull ?? [],
         bear: demo?.bear ?? [],
       };
+      // Demo companies with a live P/E: drop pre-written valuation opinions and use the live number instead,
+      // so the card never says "priced for perfection" next to a low P/E.
+      if (demo && live.pe !== undefined) {
+        const isVal = (x: string) => /valuation|priced|cheap|expensive/i.test(x);
+        const fresh = numberPoints(t);
+        const valBull = fresh.bull.filter((x) => /P\/E/.test(x));
+        const valBear = fresh.bear.filter((x) => /P\/E/.test(x));
+        t.bull = [...valBull, ...t.bull.filter((x) => !isVal(x))].slice(0, 3);
+        t.bear = [...valBear, ...t.bear.filter((x) => !isVal(x))].slice(0, 3);
+      }
       if (!demo) {
         const pts = (await aiPoints(t)) ?? numberPoints(t);
         t.bull = pts.bull.slice(0, 3); t.bear = pts.bear.slice(0, 3);
