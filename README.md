@@ -7,6 +7,12 @@ Shared repo for the team. Code lives on GitHub, deploys run on Vercel.
 - Push to `main` → Vercel deploys to production.
 - Push any other branch or open a pull request → Vercel builds a preview deployment and posts the link on the PR.
 
+## Team workflow
+
+1. Accept the GitHub invite to this repo.
+2. Create a branch, push it, and open a pull request against `main`.
+3. Check the Vercel preview link on the PR, then merge to ship to production.
+
 ## Getting started
 
 ```sh
