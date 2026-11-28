@@ -420,10 +420,13 @@ export function Dashboard({
         const { message } = (await res.json()) as { message: LinkMessage | null };
         const isNew = message && message.id !== lastId;
         // On the first poll, skip a command left over from before this page opened, except recent
-        // voice questions: opening the dashboard right after asking should show the answer.
+        // voice answers and research: opening the dashboard right after asking should show the answer.
         const recentEnough =
           lastId !== undefined ||
-          (message && (message.command.kind === 'chat' || Date.parse(message.at) > openedAt - 15_000));
+          (message &&
+            (message.command.kind === 'chat' ||
+              message.command.kind === 'research' ||
+              Date.parse(message.at) > openedAt - 15_000));
         lastId = message?.id ?? lastId ?? null;
         if (isNew && recentEnough) void applyCommand(message.command);
       } catch {
