@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "id": "app.terminalx26.market",
-  "version": "1.0.0",
-  "name": "terminal-x26",
-  "summary": "Live stock market data and your terminal-x26 portfolio, explained for students.",
-  "description": "Ask about the stock market out loud. Answers use live Yahoo Finance data from the terminal-x26 web app, and your open terminal-x26 dashboard switches to show the same thing.\n\n- \"How is the market today\" shows the major indexes, today's movers and the latest headlines.\n- \"Pull up my portfolio\" shows your saved holdings and how they did over the past week, month, 3 months and year.\n\nFor learning only. This is not financial advice, and nothing is ever bought or sold.",
+  "version": "1.1.0",
+  "name": "project T3M",
+  "summary": "Live stock market data, stock research and your project T3M portfolio, explained for students.",
+  "description": "Ask about the stock market out loud. Answers use live Yahoo Finance data from the project T3M web app, and your open project T3M dashboard switches to show the same thing.\n\n- \"How is the market today\" shows the major indexes, today's movers and the latest headlines.\n- \"Compare Apple and Microsoft\" or \"Should I invest in Nvidia?\" opens side-by-side research with each company's numbers, strengths, risks and chart.\n- \"Pull up my portfolio\" shows your saved holdings and how they did over the past week, month, 3 months and year.\n\nFor learning only. This is not financial advice, and nothing is ever bought or sold.",
   "publisher": {
     "id": "terminalx26",
-    "name": "terminal-x26 team",
+    "name": "project T3M team",
     "url": "https://github.com/larplarp67/terminal-x26"
   },
   "icon": "icon.svg",
@@ -16,7 +16,9 @@
   "runtime": {
     "kind": "local-mcp",
     "command": "node",
-    "args": ["bridge.mjs"]
+    "args": [
+      "bridge.mjs"
+    ]
   },
   "auth": {
     "kind": "apiKey",
@@ -34,23 +36,57 @@
     {
       "name": "TERMINAL_X26_URL",
       "title": "Dashboard address",
-      "description": "Where the terminal-x26 web app runs. Change only for local testing.",
+      "description": "Where the project T3M web app runs. Change only for local testing.",
       "type": "text",
       "default": "https://terminal-x26.vercel.app"
     }
   ],
-  "permissions": [{ "kind": "network", "domains": ["terminal-x26.vercel.app"] }],
+  "permissions": [
+    {
+      "kind": "network",
+      "domains": [
+        "terminal-x26.vercel.app"
+      ]
+    }
+  ],
   "tools": [
     {
-      "name": "ask_terminal_x26",
-      "title": "Ask terminal-x26",
-      "description": "Answer the student's question with the terminal-x26 assistant, the AI behind their dashboard (live prices, indexes, movers, news, price history and their own portfolio, explained for beginners). Use this FIRST for any question about the stock market, a company, stock, fund, ETF, crypto, financial news, investing basics or 'my portfolio'. Pass the student's exact words. Then say the returned `answer` to the student as written, without adding facts of your own; the same answer appears on their dashboard. If it returns an error, use the other terminal-x26 tools instead. To add, remove or change holdings, use update_portfolio.",
+      "name": "ask_project_t3m",
+      "title": "Ask project T3M",
+      "description": "Answer the student's question with the project T3M assistant, the AI behind their dashboard (live prices, indexes, movers, news, price history and their own portfolio, explained for beginners). Use this FIRST for general questions about the stock market, a stock, fund, ETF, crypto, financial news, investing basics or 'my portfolio'. Pass the student's exact words. Then say the returned `answer` to the student as written, without adding facts of your own; the same answer appears on their dashboard. If it returns an error, use the other project T3M tools instead. For research (comparing companies, 'should I invest in…', valuation, pros and cons, analyzing a stock's chart) use research_stocks instead. To add, remove or change holdings, use update_portfolio.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "question": { "type": "string", "minLength": 1, "maxLength": 500, "description": "The student's exact words" }
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The student's exact words"
+          }
         },
-        "required": ["question"],
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "research_stocks",
+      "title": "Research stocks",
+      "description": "Stock research for the student: compares companies side by side (live price, revenue growth, profit margin, P/E), lists each one's strengths and risks, reads its 6-month chart (trend, momentum, support and resistance), and for 'should I invest in…' gives a checklist of what to weigh, never a buy or sell call. Use for 'compare Apple and Microsoft', 'should I invest in Nvidia', 'is Tesla overvalued', 'research Shopify', 'what are the pros and cons of AMD', 'analyze Netflix's chart', 'which is the better company', and follow-ups like 'now add Google' or 'which one is cheaper'. Pass the student's exact words. The research opens on their dashboard. Say `verdict` first, then the key numbers; mention when a company uses sample figures.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "The student's exact words"
+          }
+        },
+        "required": [
+          "question"
+        ],
         "additionalProperties": false
       }
     },
@@ -58,26 +94,55 @@
       "name": "market_overview",
       "title": "How is the market today",
       "description": "How the US stock market is doing right now: S&P 500, Dow, Nasdaq, Russell 2000 and VIX, whether the market is open, today's biggest gainers, losers and most traded stocks, and the latest market headlines. Use for 'how is the market today', 'is the market up', 'what happened in stocks today'.",
-      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     {
       "name": "my_portfolio",
       "title": "Pull up my portfolio",
-      "description": "The student's own portfolio saved in the terminal-x26 dashboard: total value, today's change, and performance over the past week, month, 3 months and year, plus each holding. Also opens the portfolio on their dashboard. Use for 'pull up my portfolio', 'how is my portfolio doing', 'how did my stocks do this month'.",
-      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+      "description": "The student's own portfolio saved in the project T3M dashboard: total value, today's change, and performance over the past week, month, 3 months and year, plus each holding. Also opens the portfolio on their dashboard. Use for 'pull up my portfolio', 'how is my portfolio doing', 'how did my stocks do this month'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     {
       "name": "update_portfolio",
       "title": "Add to or change my portfolio",
-      "description": "Add, remove or change a holding in the student's terminal-x26 portfolio. It only records what they own; nothing is bought or sold. Use for 'add 3 shares of Apple to my portfolio', 'I bought 2 more VOO', 'I sold 1 share of Nvidia', 'remove Tesla from my portfolio', 'set my Microsoft to 5 shares'. Afterwards the dashboard shows the updated portfolio.",
+      "description": "Add, remove or change a holding in the student's project T3M portfolio. It only records what they own; nothing is bought or sold. Use for 'add 3 shares of Apple to my portfolio', 'I bought 2 more VOO', 'I sold 1 share of Nvidia', 'remove Tesla from my portfolio', 'set my Microsoft to 5 shares'. Afterwards the dashboard shows the updated portfolio.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "symbol": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Ticker or name, e.g. AAPL, Apple, VOO, Vanguard S&P 500, BTC-USD" },
-          "action": { "type": "string", "enum": ["add", "remove", "set"], "default": "add", "description": "add: more shares; remove: fewer shares, or the whole holding when shares is left out; set: exact total" },
-          "shares": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000000, "description": "Number of shares (fractions allowed)" }
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Ticker or name, e.g. AAPL, Apple, VOO, Vanguard S&P 500, BTC-USD"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove",
+              "set"
+            ],
+            "default": "add",
+            "description": "add: more shares; remove: fewer shares, or the whole holding when shares is left out; set: exact total"
+          },
+          "shares": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "description": "Number of shares (fractions allowed)"
+          }
         },
-        "required": ["symbol"],
+        "required": [
+          "symbol"
+        ],
         "additionalProperties": false
       }
     },
@@ -88,9 +153,16 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "symbol": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Ticker symbol or company/fund name" }
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Ticker symbol or company/fund name"
+          }
         },
-        "required": ["symbol"],
+        "required": [
+          "symbol"
+        ],
         "additionalProperties": false
       }
     },
@@ -101,10 +173,29 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "symbol": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Ticker symbol or company/fund name" },
-          "range": { "type": "string", "enum": ["1w", "1m", "3m", "6m", "1y", "5y"], "default": "1y", "description": "Time period" }
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Ticker symbol or company/fund name"
+          },
+          "range": {
+            "type": "string",
+            "enum": [
+              "1w",
+              "1m",
+              "3m",
+              "6m",
+              "1y",
+              "5y"
+            ],
+            "default": "1y",
+            "description": "Time period"
+          }
         },
-        "required": ["symbol"],
+        "required": [
+          "symbol"
+        ],
         "additionalProperties": false
       }
     },
@@ -115,7 +206,15 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["gainers", "losers", "most_active"], "default": "gainers" }
+          "kind": {
+            "type": "string",
+            "enum": [
+              "gainers",
+              "losers",
+              "most_active"
+            ],
+            "default": "gainers"
+          }
         },
         "additionalProperties": false
       }
@@ -127,7 +226,11 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "query": { "type": "string", "maxLength": 80, "description": "Company, ticker or topic. Omit for general market news." }
+          "query": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Company, ticker or topic. Omit for general market news."
+          }
         },
         "additionalProperties": false
       }
@@ -136,7 +239,11 @@
       "name": "trending_stocks",
       "title": "What's trending",
       "description": "The stocks and coins people are searching for and talking about most right now.",
-      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     }
   ],
   "intents": [
@@ -153,7 +260,9 @@
           "Give me a market update"
         ]
       },
-      "response": { "en": "Checking the market." }
+      "response": {
+        "en": "Checking the market."
+      }
     },
     {
       "name": "my_portfolio",
@@ -168,52 +277,115 @@
           "How did my portfolio do this month"
         ]
       },
-      "response": { "en": "Pulling up your portfolio." }
+      "response": {
+        "en": "Pulling up your portfolio."
+      }
     },
     {
       "name": "stock_price",
       "tool": "stock_quote",
       "description": "The live price of one stock, fund or coin.",
       "utterances": {
-        "en": ["What's the price of {symbol}", "How is {symbol} doing today", "Look up {symbol}"]
+        "en": [
+          "What's the price of {symbol}",
+          "How is {symbol} doing today",
+          "Look up {symbol}"
+        ]
       },
       "slots": {
-        "symbol": { "type": "string", "required": true, "examples": ["Apple", "VOO", "Tesla", "Bitcoin"] }
+        "symbol": {
+          "type": "string",
+          "required": true,
+          "examples": [
+            "Apple",
+            "VOO",
+            "Tesla",
+            "Bitcoin"
+          ]
+        }
       },
-      "response": { "en": "Looking it up." }
+      "response": {
+        "en": "Looking it up."
+      }
     },
     {
       "name": "top_gainers",
       "tool": "market_movers",
       "description": "Today's biggest percentage gainers.",
-      "utterances": { "en": ["What are today's biggest gainers", "Which stocks are up the most today"] },
-      "fixedArgs": { "kind": "gainers" },
-      "response": { "en": "Finding today's biggest gainers." }
+      "utterances": {
+        "en": [
+          "What are today's biggest gainers",
+          "Which stocks are up the most today"
+        ]
+      },
+      "fixedArgs": {
+        "kind": "gainers"
+      },
+      "response": {
+        "en": "Finding today's biggest gainers."
+      }
     },
     {
       "name": "top_losers",
       "tool": "market_movers",
       "description": "Today's biggest percentage losers.",
-      "utterances": { "en": ["What are today's biggest losers", "Which stocks are down the most today"] },
-      "fixedArgs": { "kind": "losers" },
-      "response": { "en": "Finding today's biggest losers." }
+      "utterances": {
+        "en": [
+          "What are today's biggest losers",
+          "Which stocks are down the most today"
+        ]
+      },
+      "fixedArgs": {
+        "kind": "losers"
+      },
+      "response": {
+        "en": "Finding today's biggest losers."
+      }
     },
     {
       "name": "market_news",
       "tool": "market_news",
       "description": "The latest general stock market headlines.",
-      "utterances": { "en": ["What's the latest market news", "Show me stock market news"] },
-      "response": { "en": "Getting the latest headlines." }
+      "utterances": {
+        "en": [
+          "What's the latest market news",
+          "Show me stock market news"
+        ]
+      },
+      "response": {
+        "en": "Getting the latest headlines."
+      }
     },
     {
       "name": "trending",
       "tool": "trending_stocks",
       "description": "Which stocks and coins are trending right now.",
-      "utterances": { "en": ["What stocks are trending", "What's trending in the market"] },
-      "response": { "en": "Checking what's trending." }
+      "utterances": {
+        "en": [
+          "What stocks are trending",
+          "What's trending in the market"
+        ]
+      },
+      "response": {
+        "en": "Checking what's trending."
+      }
     }
   ],
   "asr": {
-    "vocabulary": ["S&P 500", "Nasdaq", "Dow Jones", "Russell 2000", "VIX", "ETF", "index fund", "terminal x26", "VOO", "portfolio"]
+    "vocabulary": [
+      "S&P 500",
+      "Nasdaq",
+      "Dow Jones",
+      "Russell 2000",
+      "VIX",
+      "ETF",
+      "index fund",
+      "project T3M",
+      "T3M",
+      "VOO",
+      "portfolio",
+      "P/E ratio",
+      "revenue growth"
+    ]
   }
 }

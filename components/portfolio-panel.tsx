@@ -247,7 +247,7 @@ function VoiceOsLink({ code }: { code: string | null }) {
   const copy = async () => {
     if (!code) return;
     try {
-      // Pasted as-is into VoiceOS: Terminal X26 → Edit → Authorization.
+      // Pasted as-is into VoiceOS: My Apps → project T3M → Edit → Authorization.
       await navigator.clipboard.writeText(`Bearer ${code}`);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -275,7 +275,7 @@ function VoiceOsLink({ code }: { code: string | null }) {
       <div className="mt-3 space-y-3 text-xs leading-relaxed text-muted">
         <p>
           Your private link code lets VoiceOS read this portfolio and switch this dashboard when you say things like “pull
-          up my portfolio”. Press Copy, then in VoiceOS open Apps → Custom → Terminal X26 → Edit, paste into
+          up my portfolio”. Press Copy, then in VoiceOS open My Apps → project T3M → Edit, paste into
           Authorization and Save. Keep it private: anyone with it can see your holdings.
         </p>
         <div className="flex items-center gap-2">

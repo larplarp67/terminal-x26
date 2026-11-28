@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import { Redis } from '@upstash/redis';
 import { CODE_PATTERN, type DashboardCommand, type Holding, type LinkMessage, type VoiceExchange } from './types';
+import type { Research } from '@/lib/research/types';
 
 // Upstash Redis (Vercel Marketplace). Keys use a hash of the link code, so the database never
 // stores the code itself. Portfolios expire a year after the last change. A dashboard command
@@ -70,6 +71,15 @@ export async function saveVoiceExchange(code: string, exchange: VoiceExchange): 
     .ltrim(key, 0, VOICE_KEEP - 1)
     .expire(key, COMMAND_TTL_MINUTES * 60)
     .exec();
+}
+
+/** The latest research asked for by voice, kept as long as dashboard commands (also used for follow-ups). */
+export async function saveResearch(code: string, research: Research): Promise<void> {
+  await redis().set(`rs:${keyFor(code)}`, research, { ex: COMMAND_TTL_MINUTES * 60 });
+}
+
+export async function latestResearch(code: string): Promise<Research | null> {
+  return (await redis().get<Research>(`rs:${keyFor(code)}`)) ?? null;
 }
 
 /** Oldest first, so the dashboard can append them to its chat in order. */

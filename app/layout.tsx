@@ -15,9 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "terminal-x26 · Ask the market",
+  title: "project T3M · Ask the market",
   description:
-    "A voice assistant that explains the stock market, ETFs and funds in plain English for students who are new to investing.",
+    "A voice assistant that explains and researches the stock market, ETFs and funds in plain English for students who are new to investing.",
 };
 
 export const viewport: Viewport = {

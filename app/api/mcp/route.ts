@@ -13,8 +13,16 @@ import {
 import type { Quote } from '@/lib/market/types';
 import { compact, marketStateLabel, money, number, percent, timeAgo } from '@/lib/format';
 import { loadPortfolio, summarizeForModel, updateHolding } from '@/lib/portfolio/service';
-import { COMMAND_TTL_MINUTES, isValidCode, pushCommand, saveVoiceExchange } from '@/lib/portfolio/store';
+import {
+  COMMAND_TTL_MINUTES,
+  isValidCode,
+  latestResearch,
+  pushCommand,
+  saveResearch,
+  saveVoiceExchange,
+} from '@/lib/portfolio/store';
 import { askAssistant } from '@/lib/agent/ask';
+import { runResearch } from '@/lib/research/run';
 import type { DashboardCommand, PortfolioPerformance } from '@/lib/portfolio/types';
 import { clip, delta, glanceResult, toneOf, type GlanceBlock } from '@/lib/voiceos/glance';
 
@@ -29,7 +37,7 @@ import { clip, delta, glanceResult, toneOf, type GlanceBlock } from '@/lib/voice
 const linkCode = new AsyncLocalStorage<string | null>();
 
 const NOT_LINKED =
-  'No dashboard is linked. Open the terminal-x26 dashboard, press My portfolio → Connect VoiceOS → Copy for VoiceOS, then in VoiceOS open Apps → Custom → Terminal X26 → Edit and paste it into Authorization.';
+  'No dashboard is linked. Open the project T3M dashboard, press My portfolio → Connect VoiceOS → Copy for VoiceOS, then in VoiceOS open My Apps → project T3M → Edit and paste it into Authorization.';
 
 /** Glance card: total, today / past month / past year, and the first holdings. */
 function portfolioCard(title: string, p: PortfolioPerformance): GlanceBlock[] {
@@ -61,12 +69,12 @@ function portfolioCard(title: string, p: PortfolioPerformance): GlanceBlock[] {
   ];
 }
 
-const ON_SCREEN = "The student's terminal-x26 dashboard is on screen and switches to this within a few seconds.";
+const ON_SCREEN = "The student's project T3M dashboard is on screen and switches to this within a few seconds.";
 const OFF_SCREEN =
-  'No terminal-x26 dashboard is on screen right now (closed, minimized or behind another window). To show it, open the ' +
-  'desktop app named "terminal x26" (the dashboard installed from Chrome); it switches to this as soon as it is in front, ' +
-  `for the next ${COMMAND_TTL_MINUTES} minutes. If that app isn't installed, tell the student to bring the terminal-x26 ` +
-  'browser tab to the front, or install the dashboard as an app from Chrome.';
+  'No project T3M dashboard is on screen right now (closed, minimized or behind another window). To show it, open the ' +
+  'desktop app named "project T3M" (the dashboard installed from Chrome; until Chrome renames it, it may still be called ' +
+  `"terminal x26"); it switches to this as soon as it is in front, for the next ${COMMAND_TTL_MINUTES} minutes. If that app ` +
+  "isn't installed, tell the student to bring the project T3M browser tab to the front, or install the dashboard as an app from Chrome.";
 
 /**
  * Best effort: the voice answer must not fail because the dashboard link did.
@@ -108,16 +116,17 @@ const quoteRow = (q: Quote) => ({
 const handler = createMcpHandler(
   (server) => {
     server.registerTool(
-      'ask_terminal_x26',
+      'ask_project_t3m',
       {
-        title: 'Ask terminal-x26',
+        title: 'Ask project T3M',
         description:
-          "Answer the student's question with the terminal-x26 assistant, the AI behind their dashboard (live prices, indexes, " +
-          "movers, news, price history and their own portfolio, explained for beginners). Use this FIRST for any question about the " +
-          "stock market, a company, stock, fund, ETF, crypto, financial news, investing basics or 'my portfolio'. Pass the student's " +
+          "Answer the student's question with the project T3M assistant, the AI behind their dashboard (live prices, indexes, " +
+          "movers, news, price history and their own portfolio, explained for beginners). Use this FIRST for general questions about " +
+          "the stock market, a stock, fund, ETF, crypto, financial news, investing basics or 'my portfolio'. Pass the student's " +
           'exact words. Then say the returned `answer` to the student as written, without adding facts of your own; the same answer ' +
-          'appears on their dashboard. If it returns an error, use the other terminal-x26 tools instead. To add, remove or change ' +
-          'holdings, use update_portfolio.',
+          'appears on their dashboard. If it returns an error, use the other project T3M tools instead. For research (comparing ' +
+          "companies, 'should I invest in…', valuation, pros and cons, analyzing a stock's chart) use research_stocks instead. To add, " +
+          'remove or change holdings, use update_portfolio.',
         inputSchema: z.object({ question: z.string().min(1).max(500).describe("The student's exact words") }),
         annotations: { readOnlyHint: false, openWorldHint: false },
       },
@@ -126,8 +135,8 @@ const handler = createMcpHandler(
         const result = await askAssistant(question, code);
         if (!result.ok) {
           return glanceResult(
-            { error: `${result.error} Answer with the other terminal-x26 tools instead.` },
-            [{ type: 'header', icon: 'sparkle', title: 'terminal-x26 assistant is off' }],
+            { error: `${result.error} Answer with the other project T3M tools instead.` },
+            [{ type: 'header', icon: 'sparkle', title: 'project T3M assistant is off' }],
           );
         }
         let shown: { dashboard?: string } = {};
@@ -140,8 +149,91 @@ const handler = createMcpHandler(
           shown = await showOnDashboard({ kind: 'chat' });
         }
         return glanceResult({ answer: result.text, ...shown, note: 'Say `answer` to the student as written.' }, [
-          { type: 'header', icon: 'sparkle', title: clip(question, 60), trailing: 'terminal-x26' },
+          { type: 'header', icon: 'sparkle', title: clip(question, 60), trailing: 'project T3M' },
         ]);
+      },
+    );
+
+    server.registerTool(
+      'research_stocks',
+      {
+        title: 'Research stocks',
+        description:
+          "Stock research for the student: compares companies side by side (live price, revenue growth, profit margin, P/E), lists " +
+          "each one's strengths and risks, reads its 6-month chart (trend, momentum, support and resistance), and for 'should I invest " +
+          "in…' gives a checklist of what to weigh, never a buy or sell call. Use for 'compare Apple and Microsoft', 'should I invest " +
+          "in Nvidia', 'is Tesla overvalued', 'research Shopify', 'what are the pros and cons of AMD', 'analyze Netflix's chart', 'which " +
+          "is the better company', and follow-ups like 'now add Google' or 'which one is cheaper'. Pass the student's exact words. " +
+          'The research opens on their dashboard. Say `verdict` first, then the key numbers; mention when a company uses sample figures.',
+        inputSchema: z.object({ question: z.string().min(1).max(300).describe("The student's exact words") }),
+        annotations: { readOnlyHint: false, openWorldHint: false },
+      },
+      async ({ question }) => {
+        const code = linkCode.getStore() ?? null;
+        // Follow-ups ("now add Google", "which one is cheaper?") build on the companies researched last.
+        const previous = code ? ((await latestResearch(code).catch(() => null))?.tickers.map((t) => t.symbol) ?? []) : [];
+        let research;
+        try {
+          research = await runResearch(question, previous);
+        } catch (error) {
+          console.error('[api/mcp] research failed', error);
+          return glanceResult({ error: 'Research is unavailable right now. Use stock_quote or price_history instead.' }, [
+            { type: 'header', icon: 'chart', title: 'Research is unavailable' },
+          ]);
+        }
+        let shown: { dashboard?: string } = {};
+        if (code) {
+          await saveResearch(code, research).catch((error) => console.error('[api/mcp] saving research failed', error));
+          shown = await showOnDashboard({ kind: 'research' });
+        }
+        const companies = research.tickers.map((t) => ({
+          symbol: t.symbol,
+          name: t.name,
+          price: t.price,
+          revenueGrowthPercent: t.revenueGrowth,
+          profitMarginPercent: t.margin,
+          peRatio: t.pe,
+          strengths: t.bull,
+          risks: t.bear,
+          chartTrend: t.chart?.trend ?? null,
+          chartReading: t.chart?.summary.slice(0, 3) ?? [],
+          figures: t.dataSource === 'sample' ? 'sample figures for the demo, not live' : t.dataSource,
+        }));
+        const best = research.winnerByMetric;
+        return glanceResult(
+          {
+            verdict: research.message ?? research.verdict,
+            guidance: research.guidance,
+            companies,
+            bestBy: { revenueGrowth: best.revenueGrowth, profitMargin: best.margin, lowestPE: best.pe },
+            sources: research.sources,
+            ...shown,
+            note: NOTE,
+          },
+          [
+            { type: 'header', icon: 'chart', title: clip(question, 60), trailing: 'Research' },
+            ...(research.tickers.length
+              ? [
+                  {
+                    type: 'list' as const,
+                    rows: research.tickers.slice(0, 4).map((t) => ({
+                      title: clip(`${t.name} (${t.symbol})`, 60),
+                      subtitle: clip(`Growth ${percent(t.revenueGrowth, { sign: false })} · Margin ${percent(t.margin, { sign: false })} · P/E ${number(t.pe)}`, 72),
+                      trailing: clip(`${money(t.price)} ${delta(t.chart?.returns['6M'] ?? null) ?? ''}`, 24),
+                      ...(t.chart
+                        ? {
+                            badge: {
+                              text: t.chart.trend,
+                              tone: t.chart.trend === 'uptrend' ? ('good' as const) : t.chart.trend === 'downtrend' ? ('bad' as const) : ('neutral' as const),
+                            },
+                          }
+                        : {}),
+                    })),
+                  },
+                ]
+              : []),
+          ],
+        );
       },
     );
 
@@ -355,7 +447,7 @@ const handler = createMcpHandler(
       {
         title: 'Pull up my portfolio',
         description:
-          "The student's own portfolio saved in the terminal-x26 dashboard: total value, today's change, and performance over the past " +
+          "The student's own portfolio saved in the project T3M dashboard: total value, today's change, and performance over the past " +
           "week, month, 3 months and year, plus each holding. Also opens the portfolio on their dashboard. Use for 'pull up my portfolio', " +
           "'how is my portfolio doing', 'how did my stocks do this month'.",
         inputSchema: z.object({}),
@@ -382,7 +474,7 @@ const handler = createMcpHandler(
       {
         title: 'Add to or change my portfolio',
         description:
-          "Add, remove or change a holding in the student's terminal-x26 portfolio. It only records what they own; nothing is bought " +
+          "Add, remove or change a holding in the student's project T3M portfolio. It only records what they own; nothing is bought " +
           "or sold. Use for 'add 3 shares of Apple to my portfolio', 'I bought 2 more VOO', 'I sold 1 share of Nvidia', 'remove Tesla " +
           "from my portfolio', 'set my Microsoft to 5 shares'. Afterwards the dashboard shows the updated portfolio.",
         inputSchema: z.object({
@@ -438,7 +530,7 @@ const handler = createMcpHandler(
     );
   },
   {
-    serverInfo: { name: 'terminal-x26-market', version: '1.0.0' },
+    serverInfo: { name: 'project-t3m', version: '1.0.0' },
     instructions: NOTE,
   },
 );
@@ -457,6 +549,6 @@ function withLinkCode(request: Request) {
   return linkCode.run(codeFrom(request), () => handler(request));
 }
 
-// ask_terminal_x26 runs the dashboard's AI agent, which can take a few tool calls.
+// ask_project_t3m runs the dashboard's AI agent, which can take a few tool calls.
 export const maxDuration = 60;
 export { withLinkCode as GET, withLinkCode as POST, withLinkCode as DELETE };

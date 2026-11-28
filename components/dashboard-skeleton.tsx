@@ -5,7 +5,7 @@ export function DashboardSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading market data">
       <div className="px-1 pb-5 pt-1">
-        <div className="text-[12px] font-light uppercase tracking-[0.42em] text-silver">Terminal x26</div>
+        <div className="text-[12px] font-light uppercase tracking-[0.42em] text-silver">Project T3M</div>
         <div className={`${bar} mt-3 h-8 w-64`} />
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,390px)]">

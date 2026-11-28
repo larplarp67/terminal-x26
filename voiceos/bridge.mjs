@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// terminal-x26 VoiceOS bridge.
+// project T3M VoiceOS bridge.
 //
 // VoiceOS starts this file as a local MCP server (stdio). It forwards every MCP message to the
-// terminal-x26 web app's MCP endpoint (Streamable HTTP) and adds your private dashboard link
+// project T3M web app's MCP endpoint (Streamable HTTP) and adds your private dashboard link
 // code as a header, so "pull up my portfolio" reads your portfolio and switches your open
 // dashboard. No dependencies: needs Node.js 18 or newer.
 //
@@ -21,7 +21,7 @@ let protocolVersion = null;
 const initializeIds = new Set();
 const pending = new Set();
 
-const log = (...args) => console.error('[terminal-x26 bridge]', ...args);
+const log = (...args) => console.error('[project T3M bridge]', ...args);
 
 function emit(payload) {
   for (const message of Array.isArray(payload) ? payload : [payload]) {
@@ -93,7 +93,7 @@ input.on('line', (raw) => {
         emit({
           jsonrpc: '2.0',
           id: message.id,
-          error: { code: -32603, message: `terminal-x26 is unreachable right now (${error.message}).` },
+          error: { code: -32603, message: `project T3M is unreachable right now (${error.message}).` },
         });
       }
     })

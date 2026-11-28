@@ -1,8 +1,8 @@
-# terminal-x26
+# project T3M
 
-A voice-first stock market dashboard that makes investing easier to understand for students. Ask a question out loud ("how is the market today?", "pull up my portfolio") and the app gathers live data, shows it on the dashboard, and explains it in plain English.
+A voice-first stock market dashboard that makes investing easier to understand for students. Ask a question out loud ("how is the market today?", "compare Apple and Microsoft", "pull up my portfolio") and the app gathers live data, shows it on the dashboard, and explains it in plain English.
 
-Live: https://terminal-x26.vercel.app · Not financial advice: the app explains and tracks, it never buys or sells anything.
+Live: https://terminal-x26.vercel.app (the address and repo keep the project's old name, terminal-x26) · Not financial advice: the app explains and tracks, it never buys or sells anything.
 
 ## How it works
 
@@ -13,6 +13,7 @@ Live: https://terminal-x26.vercel.app · Not financial advice: the app explains 
 | AI assistant (`lib/agent/`, `app/api/chat`) | An AI SDK `ToolLoopAgent` on Vercel AI Gateway (`anthropic/claude-haiku-5.5`). It calls market and portfolio tools, and each tool result also updates a dashboard panel. |
 | Market data (`lib/market/`) | Yahoo Finance via [yahoo-finance2](https://github.com/gadicc/yahoo-finance2) (no key), with Finnhub as a backup when `FINNHUB_API_KEY` is set. Cached for 1–60 minutes in Vercel Runtime Cache. |
 | Portfolio (`lib/portfolio/`, `app/api/portfolio`) | Holdings (ticker + shares) saved in Upstash Redis under a private random link code that each browser creates. Shows value plus 1W/1M/3M/1Y performance from daily closes. |
+| Research (`src/index.ts`, `lib/research/`, `components/research-panel.tsx`) | Nick's analyst (`POST /api/analyze`): compares companies' growth, margins and P/E, strengths and risks, and reads each chart. VoiceOS research questions run it and open a Research panel on the dashboard. |
 | VoiceOS (`voiceos/`, `app/api/mcp`, `app/api/link`) | A VoiceOS plugin. VoiceOS calls the app's MCP server; with your link code, the dashboard you have open switches to show the answer. See [voiceos/README.md](voiceos/README.md). |
 
 ## How deploys work
@@ -64,7 +65,7 @@ AI Gateway only answers after a credit card is on file for the Vercel team (this
 | `GET /api/market/news?q=apple` | Headlines (omit `q` for market news) |
 | `GET /api/market/trending` | Trending tickers |
 | `GET/POST /api/portfolio` | Your holdings and performance; header `x-portfolio-code` |
-| `GET /api/link` | Latest VoiceOS "show me…" command for your dashboard; header `x-portfolio-code`. `?voice=1` returns recent questions asked by voice and their answers |
+| `GET /api/link` | Latest VoiceOS "show me…" command for your dashboard; header `x-portfolio-code`. `?voice=1` returns recent questions asked by voice and their answers; `?research=1` the latest research |
 | `POST /api/mcp` | MCP server (Streamable HTTP) used by VoiceOS |
 
 ### Talk to the Market API (Hono)
@@ -74,6 +75,7 @@ AI Gateway only answers after a credit card is on file for the Vercel team (this
 | Route | Returns |
 | --- | --- |
 | `POST /api/analyze` | `{ query, previousTickers? }` → comparison, verdict, guidance (used by the Lovable frontend) |
+| `GET /api/candles?symbol=^GSPC&range=6mo&interval=1d` | Candlesticks (open, high, low, close, volume) from Yahoo, cached 5 minutes |
 | `GET /api/health` | `{ status, time, env, hasAnthropicKey, hasFmpKey }` |
 | `GET /api/debug/NVDA` | Checks live FMP and Yahoo data for one symbol |
 | `GET /api/usage?key=…`, `GET /api/tracker?key=…` | Private FMP usage counter and page (`USAGE_SECRET`) |

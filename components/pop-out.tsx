@@ -46,7 +46,7 @@ export async function openPopOut(): Promise<Window | null> {
       // a stylesheet from another origin can't be read; skip it
     }
   }
-  pip.document.title = 'terminal x26';
+  pip.document.title = 'project T3M';
   pip.document.documentElement.className = document.documentElement.className;
   pip.document.body.className = 'min-h-full overflow-y-auto scroll-thin';
   return pip;

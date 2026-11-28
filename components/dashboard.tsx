@@ -20,6 +20,8 @@ import { AssistantPanel, messageText } from './assistant-panel';
 import { AnswerText, IndexTiles, MoversBars, NewsList, QuoteList, RecentQuestions, TrendingList } from './panels';
 import { MiniPortfolio, openPopOut, PopOutPortal, useInstallApp, usePopOutSupported } from './pop-out';
 import { PortfolioPanel } from './portfolio-panel';
+import { ResearchMini, ResearchPanel } from './research-panel';
+import type { Research } from '@/lib/research/types';
 import { TrendChart } from './trend-chart';
 import { BigNumber, ChangePill, Panel, Segmented } from './ui';
 import { readPortfolioCode, usePortfolioCode } from './use-portfolio-code';
@@ -27,7 +29,7 @@ import { isSpeakAnswersOn, speak, stopSpeaking } from './use-speech';
 
 type Stamped<T> = { data: T; order: number };
 type Focus = { kind: 'quotes'; data: Quotes } | { kind: 'news'; data: News } | { kind: 'trending'; data: Trending };
-type SectionId = 'overview' | 'portfolio' | 'trend' | 'movers' | 'focus';
+type SectionId = 'overview' | 'portfolio' | 'trend' | 'movers' | 'focus' | 'research';
 
 /**
  * Walk the conversation and keep the newest result of each tool. `order` counts tool
@@ -275,6 +277,13 @@ export function Dashboard({
     if (!(await installApp.install())) setInstallHelp((open) => !open); // no dialog ready: explain Chrome's menu
   };
   const [commandSection, setCommandSection] = useState<{ id: SectionId; after: number } | null>(null);
+
+  // ---- Research: Nick's analyst, asked through VoiceOS ("compare Apple and Microsoft") ----
+  const [research, setResearch] = useState<Research | null>(null);
+  const researchId = research?.id;
+  useEffect(() => {
+    if (researchId) reveal('research'); // the panel exists only once research has arrived
+  }, [researchId]);
   const latestSection: SectionId =
     outputs.last && (!commandSection || outputs.count > commandSection.after)
       ? outputs.last
@@ -340,6 +349,15 @@ export function Dashboard({
       case 'chat':
         await addVoiceExchanges();
         break;
+      case 'research': {
+        if (!code) break;
+        const data = await getJson<{ research: Research | null }>('/api/link?research=1', { 'x-portfolio-code': code });
+        if (data?.research) {
+          setResearch(data.research);
+          setCommandSection({ id: 'research', after });
+        }
+        break;
+      }
       case 'portfolio':
         setLinkRefresh((n) => n + 1);
         show('portfolio');
@@ -453,7 +471,7 @@ export function Dashboard({
     <>
       <header className="flex flex-wrap items-end justify-between gap-4 px-1 pb-5 pt-1">
         <div>
-          <div className="text-[12px] font-light uppercase tracking-[0.42em] text-silver">Terminal x26</div>
+          <div className="text-[12px] font-light uppercase tracking-[0.42em] text-silver">Project T3M</div>
           <h1 className="mt-2 text-2xl font-extralight tracking-tight sm:text-[2rem]">
             {overview ? longDate(overview.asOf) : 'Market dashboard'}
           </h1>
@@ -500,7 +518,7 @@ export function Dashboard({
             <span className="text-foreground">Cast, save and share</span> →{' '}
             <span className="text-foreground">Install page as app</span>, then press Install. In Edge:{' '}
             <span className="text-foreground">⋯ → Apps → Install this site as an app</span>. Already installed? Open{' '}
-            <span className="text-foreground">terminal x26</span> from the Start menu.
+            <span className="text-foreground">project T3M</span> from the Start menu.
           </p>
         ) : null}
       </header>
@@ -509,7 +527,7 @@ export function Dashboard({
         <PopOutPortal pip={pip}>
           <div className="@container space-y-3 p-3">
             <header className="flex items-center justify-between gap-2 px-1 pt-1">
-              <span className="text-[11px] font-light uppercase tracking-[0.38em] text-silver">Terminal x26</span>
+              <span className="text-[11px] font-light uppercase tracking-[0.38em] text-silver">Project T3M</span>
               <span className="inline-flex items-center gap-2 rounded-full border border-border bg-panel px-2.5 py-1 text-[11px] text-muted">
                 <span className={`size-1.5 rounded-full ${state.open ? 'bg-up' : 'bg-dim'}`} />
                 {state.label}
@@ -531,6 +549,8 @@ export function Dashboard({
             <div key={`${latestSection}-${outputs.count}`} className="panel-in">
               {latestSection === 'portfolio' ? (
                 <MiniPortfolio code={code} refreshKey={portfolioKey} />
+              ) : latestSection === 'research' && research ? (
+                <ResearchMini research={research} />
               ) : latestSection === 'trend' && history ? (
                 <section className="panel p-4">
                   <div className="eyebrow mb-1">Trend</div>
@@ -598,6 +618,8 @@ export function Dashboard({
         </aside>
 
         <main className="@container min-w-0 space-y-4 lg:col-start-1 lg:row-start-1">
+          {research ? <ResearchPanel research={research} onClose={() => setResearch(null)} /> : null}
+
           <section id="overview" className="scroll-mt-6 space-y-3 rounded-[22px]">
             <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
               <span className="eyebrow">Major indexes</span>

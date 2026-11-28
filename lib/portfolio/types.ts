@@ -57,7 +57,9 @@ export type DashboardCommand =
   | { kind: 'movers'; moverKind: 'gainers' | 'losers' | 'most_active' }
   | { kind: 'trending' }
   /** A question asked by voice was answered; fetch the recent voice exchanges and show them in the chat. */
-  | { kind: 'chat' };
+  | { kind: 'chat' }
+  /** Nick's stock research ran; fetch it with /api/link?research=1 and show the Research panel. */
+  | { kind: 'research' };
 
 export type LinkMessage = { id: string; at: string; command: DashboardCommand };
 
