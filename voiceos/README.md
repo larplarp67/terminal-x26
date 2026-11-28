@@ -29,7 +29,9 @@ For `ask_terminal_x26` the web app's AI assistant writes the answer. For the oth
 
 ### Pulling up the dashboard
 
-A browser tab can't bring itself to the front, and Chrome pauses a tab that's minimized or fully covered by another window. So install the dashboard as its own app: in Chrome, open https://terminal-x26.vercel.app, then **⋮ → Cast, save and share → Install page as app**. It appears in the Start menu as **terminal x26**. When no dashboard is on screen, every tool tells VoiceOS to open that app, and you can also say "Open terminal x26". The window catches up on anything you asked in the last 10 minutes as soon as it's in front.
+A browser tab can't bring itself to the front, and Chrome pauses a tab that's minimized or fully covered by another window. So install the dashboard as its own app: in Chrome, open https://terminal-x26.vercel.app and press **Install app** at the top (or **⋮ → Cast, save and share → Install page as app**). It appears in the Start menu as **terminal x26**. When no dashboard is on screen, every tool tells VoiceOS to open that app, and you can also say "Open terminal x26". The window catches up on anything you asked in the last 10 minutes as soon as it's in front.
+
+To keep it in view while you work in other windows, press **Pop out** (Chrome and Edge on a computer). A small window stays on top of everything and shows whatever VoiceOS pulled up last: your question and answer, your portfolio, a quote, a chart or today's movers. It keeps following VoiceOS while the main dashboard is covered or minimized; close it with the button or its ✕.
 
 ## Install (VoiceOS desktop app)
 

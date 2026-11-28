@@ -17,7 +17,8 @@ import type {
 import type { DashboardCommand, LinkMessage, VoiceExchange } from '@/lib/portfolio/types';
 import { longDate, marketStateLabel, marketTime, rangeLabel } from '@/lib/format';
 import { AssistantPanel, messageText } from './assistant-panel';
-import { IndexTiles, MoversBars, NewsList, QuoteList, RecentQuestions, TrendingList } from './panels';
+import { AnswerText, IndexTiles, MoversBars, NewsList, QuoteList, RecentQuestions, TrendingList } from './panels';
+import { MiniPortfolio, openPopOut, PopOutPortal, useInstallApp, usePopOutSupported } from './pop-out';
 import { PortfolioPanel } from './portfolio-panel';
 import { TrendChart } from './trend-chart';
 import { BigNumber, ChangePill, Panel, Segmented } from './ui';
@@ -265,6 +266,27 @@ export function Dashboard({
   const [linkRefresh, setLinkRefresh] = useState(0);
   const portfolioKey = `${outputs.portfolio ?? 'none'}-${linkRefresh}`;
 
+  // ---- Floating mini dashboard: shows the panel VoiceOS or the assistant touched last ----
+  const [pip, setPip] = useState<Window | null>(null);
+  const popOutSupported = usePopOutSupported();
+  const installApp = useInstallApp();
+  const [commandSection, setCommandSection] = useState<{ id: SectionId; after: number } | null>(null);
+  const latestSection: SectionId =
+    outputs.last && (!commandSection || outputs.count > commandSection.after)
+      ? outputs.last
+      : (commandSection?.id ?? 'overview');
+
+  const togglePopOut = async () => {
+    if (pip) {
+      pip.close();
+      return;
+    }
+    const opened = await openPopOut();
+    if (!opened) return;
+    opened.addEventListener('pagehide', () => setPip(null), { once: true });
+    setPip(opened);
+  };
+
   // Bring the panel the assistant just updated into view (desktop: the answer stays pinned on the right).
   const seenOutputs = useRef(0);
   useEffect(() => {
@@ -306,16 +328,20 @@ export function Dashboard({
   // ---- Live link: follow "show me ..." commands that VoiceOS sends with this browser's code ----
   const applyCommand = useEffectEvent(async (command: DashboardCommand) => {
     const after = outputs.count;
+    const show = (id: SectionId) => {
+      reveal(id);
+      setCommandSection({ id, after });
+    };
     switch (command.kind) {
       case 'chat':
         await addVoiceExchanges();
         break;
       case 'portfolio':
         setLinkRefresh((n) => n + 1);
-        reveal('portfolio');
+        show('portfolio');
         break;
       case 'market': {
-        reveal('overview');
+        show('overview');
         const [fresh, news] = await Promise.all([
           getJson<MarketOverview>('/api/market/overview'),
           getJson<News>('/api/market/news'),
@@ -325,36 +351,38 @@ export function Dashboard({
         break;
       }
       case 'history':
-        reveal('trend');
+        show('trend');
         await loadHistory(command.symbol, command.range);
         break;
       case 'movers':
         setMoverPick({ kind: command.moverKind, after });
-        reveal('movers');
+        show('movers');
         break;
       case 'quote': {
         const data = await getJson<Quotes>(`/api/market/quote?symbols=${command.symbols.map(encodeURIComponent).join(',')}`);
         if (data) setManualFocus({ data: { kind: 'quotes', data }, after });
-        reveal('focus');
+        show('focus');
         break;
       }
       case 'news': {
         const data = await getJson<News>(`/api/market/news${command.query ? `?q=${encodeURIComponent(command.query)}` : ''}`);
         if (data) setManualFocus({ data: { kind: 'news', data }, after });
-        reveal('focus');
+        show('focus');
         break;
       }
       case 'trending': {
         const data = await getJson<Trending>('/api/market/trending');
         if (data) setManualFocus({ data: { kind: 'trending', data }, after });
-        reveal('focus');
+        show('focus');
         break;
       }
     }
   });
 
-  // Polls only while the tab is visible (Chrome also counts a window covered by another app as
-  // hidden), and right away when it comes back, so a command spoken meanwhile shows up then.
+  // Polls while the tab is visible (Chrome also counts a window covered by another app as hidden)
+  // or the floating window is open, and right away when the tab comes back, so a command spoken
+  // meanwhile shows up then. With the floating window open, its timer drives the polling: the
+  // floating window stays visible, so Chrome doesn't slow its timers down like a hidden tab's.
   useEffect(() => {
     if (!code) return;
     const openedAt = Date.now();
@@ -362,7 +390,7 @@ export function Dashboard({
     let stopped = false;
     let polling = false;
     const poll = async () => {
-      if (polling || document.visibilityState !== 'visible') return;
+      if (polling || (document.visibilityState !== 'visible' && !pip)) return;
       polling = true;
       try {
         const res = await fetch('/api/link', { headers: { 'x-portfolio-code': code }, cache: 'no-store' });
@@ -386,14 +414,15 @@ export function Dashboard({
       if (document.visibilityState === 'visible') void poll();
     };
     void poll();
-    const id = setInterval(poll, 4_000);
+    const timers = pip ?? window;
+    const id = timers.setInterval(poll, 4_000);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
-      clearInterval(id);
+      timers.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [code]);
+  }, [code, pip]);
 
   // ---- Asking ----
   const ask = (text: string) => {
@@ -430,6 +459,29 @@ export function Dashboard({
             <span className={`size-1.5 rounded-full ${state.open ? 'bg-up shadow-[0_0_8px_var(--up)]' : 'bg-dim'}`} />
             {state.label}
           </span>
+          {installApp ? (
+            <button
+              type="button"
+              onClick={() => void installApp()}
+              title="Install the dashboard as its own app, so VoiceOS can open it by name"
+              className="rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:text-foreground"
+            >
+              Install app
+            </button>
+          ) : null}
+          {popOutSupported ? (
+            <button
+              type="button"
+              onClick={() => void togglePopOut()}
+              aria-pressed={!!pip}
+              title="A small window that stays on top of your other windows and follows VoiceOS"
+              className={`rounded-full border px-3 py-1.5 text-xs transition-colors hover:text-foreground ${
+                pip ? 'border-accent/60 text-foreground' : 'border-border text-muted'
+              }`}
+            >
+              {pip ? 'Close mini window' : 'Pop out'}
+            </button>
+          ) : null}
           <a
             href="#about"
             className="rounded-full border border-border px-3 py-1.5 text-xs text-dim transition-colors hover:text-foreground"
@@ -438,6 +490,77 @@ export function Dashboard({
           </a>
         </div>
       </header>
+
+      {pip ? (
+        <PopOutPortal pip={pip}>
+          <div className="@container space-y-3 p-3">
+            <header className="flex items-center justify-between gap-2 px-1 pt-1">
+              <span className="text-[11px] font-light uppercase tracking-[0.38em] text-silver">Terminal x26</span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-border bg-panel px-2.5 py-1 text-[11px] text-muted">
+                <span className={`size-1.5 rounded-full ${state.open ? 'bg-up' : 'bg-dim'}`} />
+                {state.label}
+              </span>
+            </header>
+
+            {current ? (
+              <section className="panel p-4">
+                <div className="eyebrow mb-1">You asked</div>
+                <p className="mb-3 text-sm text-muted">“{current.question}”</p>
+                {messageText(current.answer) ? (
+                  <AnswerText text={messageText(current.answer)} />
+                ) : (
+                  <p className="text-sm text-dim">{busy ? 'Thinking…' : 'No answer yet.'}</p>
+                )}
+              </section>
+            ) : null}
+
+            <div key={`${latestSection}-${outputs.count}`} className="panel-in">
+              {latestSection === 'portfolio' ? (
+                <MiniPortfolio code={code} refreshKey={portfolioKey} />
+              ) : latestSection === 'trend' && history ? (
+                <section className="panel p-4">
+                  <div className="eyebrow mb-1">Trend</div>
+                  <h2 className="mb-3 truncate text-base">{history.name}</h2>
+                  <div className="mb-3 flex flex-wrap items-end gap-x-3 gap-y-1">
+                    <BigNumber value={history.endPrice} prefix={!isIndex && history.currency === 'USD' ? '$' : ''} className="text-3xl" />
+                    <ChangePill value={history.changePercent} className="mb-1" />
+                    <span className="mb-1 text-xs text-dim">over the {rangeLabel(history.range)}</span>
+                  </div>
+                  <TrendChart
+                    points={history.points}
+                    range={history.range}
+                    currency={history.currency}
+                    label={`${history.name} over the ${rangeLabel(history.range)}`}
+                  />
+                </section>
+              ) : latestSection === 'movers' ? (
+                <section className="panel p-4">
+                  <div className="eyebrow mb-3">{MOVER_TITLES[moverKind]}</div>
+                  <MoversBars kind={moverKind} quotes={moverQuotes} />
+                </section>
+              ) : latestSection === 'focus' && focus ? (
+                <section className="panel p-4">
+                  <div className="eyebrow mb-1">{heading?.eyebrow}</div>
+                  <h2 className="mb-3 truncate text-base">{heading?.title}</h2>
+                  {focus.kind === 'quotes' ? (
+                    <QuoteList quotes={focus.data.quotes} />
+                  ) : focus.kind === 'trending' ? (
+                    <TrendingList quotes={focus.data.quotes} />
+                  ) : (
+                    <NewsList items={focus.data.items.slice(0, 5)} />
+                  )}
+                </section>
+              ) : (
+                <section className="panel p-4">
+                  <div className="eyebrow mb-3">Major indexes</div>
+                  <IndexTiles indices={overview?.indices ?? []} />
+                </section>
+              )}
+            </div>
+            <p className="px-1 pb-1 text-[11px] text-dim">Follows VoiceOS. Not financial advice.</p>
+          </div>
+        </PopOutPortal>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,390px)]">
         <aside className="space-y-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:self-start">
