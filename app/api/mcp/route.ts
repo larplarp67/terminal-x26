@@ -323,7 +323,8 @@ const handler = createMcpHandler(
 // VoiceOS connects to this URL directly and sends the code from the app's "Authorization"
 // setting ("Bearer <code>"); the local bridge sends it as x-portfolio-code.
 function codeFrom(request: Request): string | null {
-  const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  // Accept "<code>", "Bearer <code>" and "Bearer Bearer <code>" (a client adding its own prefix).
+  const bearer = request.headers.get('authorization')?.trim().replace(/^(Bearer\s+)+/i, '');
   const code = request.headers.get('x-portfolio-code') ?? bearer ?? null;
   return isValidCode(code) ? code : null;
 }
