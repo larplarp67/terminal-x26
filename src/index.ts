@@ -445,6 +445,68 @@ app.get('/usage', async (c) => {
   });
 });
 
+// Private live tracker page: /api/tracker?key=YOUR_SECRET  (404 for anyone without the key)
+const TRACKER_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>API usage</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #121117; color: #fff; font-family: Inter, system-ui, sans-serif; }
+    .card { width: min(420px, 90vw); padding: 28px; border: 1px solid #2a2833; border-radius: 20px; background: #18171e; }
+    .label { color: #9a97a8; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+    .big { font-size: 64px; font-weight: 700; margin: 6px 0 2px; }
+    .sub { color: #9a97a8; margin-bottom: 18px; }
+    .bar { height: 12px; background: #2a2833; border-radius: 99px; overflow: hidden; }
+    .fill { height: 100%; width: 0; background: #D9F26B; transition: width .4s, background .4s; }
+    .row { display: flex; justify-content: space-between; margin-top: 14px; color: #c9c6d6; font-size: 14px; }
+    .warn { margin-top: 16px; padding: 10px 12px; border-radius: 12px; background: #3a1d24; color: #ff9aa8; display: none; }
+    .muted { color: #6f6c7c; font-size: 12px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="label">FMP requests left today</div>
+    <div class="big" id="left">…</div>
+    <div class="sub" id="questions">loading</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="row"><span id="used"></span><span id="limit"></span></div>
+    <div class="warn" id="warn">FMP is blocking requests (limit reached). The site will show sample data.</div>
+    <div class="muted" id="meta"></div>
+  </div>
+  <script>
+    const key = new URLSearchParams(location.search).get('key') || '';
+    const $ = (id) => document.getElementById(id);
+    async function refresh() {
+      try {
+        const r = await fetch('/api/usage?key=' + encodeURIComponent(key), { cache: 'no-store' });
+        if (!r.ok) { $('left').textContent = '—'; $('questions').textContent = 'Wrong or missing key (add ?key=YOUR_SECRET to the URL)'; return; }
+        const d = await r.json();
+        const pct = Math.min(100, (d.used / d.limit) * 100);
+        $('left').textContent = d.left;
+        $('questions').textContent = '≈ ' + d.questionsLeft + ' two-company questions left';
+        $('fill').style.width = (100 - pct) + '%';
+        $('fill').style.background = d.left < 40 ? '#ff7a8a' : d.left < 100 ? '#f5c86b' : '#D9F26B';
+        $('used').textContent = d.used + ' used';
+        $('limit').textContent = 'of ' + d.limit + ' (' + d.day + ' UTC)';
+        $('warn').style.display = d.blocked ? 'block' : 'none';
+        $('meta').textContent = 'Counting: ' + d.storage + ' · updated ' + new Date().toLocaleTimeString();
+      } catch (e) { $('meta').textContent = 'Could not reach backend · retrying'; }
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
+`;
+app.get('/tracker', (c) => {
+  const secret = process.env.USAGE_SECRET;
+  if (!secret || c.req.query('key') !== secret) return c.json({ error: 'Not found', path: c.req.path }, 404);
+  return c.html(TRACKER_HTML);
+});
+
 // Quick check that live data works: /api/debug/NVDA
 app.get('/debug/:symbol', async (c) => {
   const s = c.req.param('symbol').toUpperCase();
