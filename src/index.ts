@@ -65,6 +65,37 @@ const NAMES: Record<string, string> = {
   costco: 'COST', walmart: 'WMT', disney: 'DIS', nike: 'NKE', starbucks: 'SBUX',
 };
 
+// Short display names: "Costco Wholesale Corporation" -> "Costco", "Walmart Inc." -> "Walmart".
+const SHORT: Record<string, string> = Object.fromEntries(
+  Object.entries(NAMES).map(([n, sym]) => [sym, n.length <= 3 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1)]),
+);
+SHORT.GOOGL = 'Alphabet';
+function shortName(symbol: string, full?: string): string {
+  if (SHORT[symbol]) return SHORT[symbol];
+  if (!full) return symbol;
+  return full.replace(/,?\s+(Inc\.?|Incorporated|Corporation|Corp\.?|Company|Co\.?|Ltd\.?|Limited|plc|PLC|Holdings?|Group|N\.V\.|S\.A\.|AG|SE)$/g, '')
+    .replace(/,?\s+(Inc\.?|Corporation|Corp\.?|Holdings?)$/g, '').trim() || full;
+}
+
+// Bull/bear points written from the live numbers (used when there is no AI key).
+function numberPoints(t: Ticker): { bull: string[]; bear: string[] } {
+  const bull: string[] = [], bear: string[] = [];
+  const g = t.revenueGrowth, m = t.margin, pe = t.pe;
+  if (g >= 20) bull.push(`Revenue growing fast (${g}% a year)`);
+  else if (g >= 5) bull.push(`Steady revenue growth (${g}%)`);
+  else bear.push(g < 0 ? `Revenue shrinking (${g}%)` : `Slow revenue growth (${g}%)`);
+  if (m >= 20) bull.push(`Very profitable: keeps ${m}¢ of each sales dollar`);
+  else if (m >= 8) bull.push(`Solidly profitable (${m}% margin)`);
+  else if (m > 0) bear.push(`Thin profit margin (${m}%)`);
+  else bear.push('Not currently profitable');
+  if (pe > 0 && pe <= 20) bull.push(`Cheap relative to earnings (P/E ${pe})`);
+  else if (pe >= 40) bear.push(`Expensive: P/E of ${pe} means high expectations`);
+  else if (pe > 0) bull.push(`Reasonably priced (P/E ${pe})`);
+  if (bull.length === 0) bull.push('Established business with real revenue');
+  if (bear.length === 0) bear.push('Strong numbers can mean high expectations already priced in');
+  return { bull: bull.slice(0, 3), bear: bear.slice(0, 3) };
+}
+
 // ---------------------------------------------------------------------------
 // LIVE fundamentals from Financial Modeling Prep (needs FMP_API_KEY in Vercel).
 // Reads price, P/E, profit margin and revenue growth from the internet on every request.
@@ -298,7 +329,7 @@ function cannedChat(query: string): string {
 function adviceChecklist(t: Ticker[]): string[] {
   const out = ["This isn't a buy or sell recommendation. Here's what the numbers say to weigh:"];
   for (const x of t) {
-    const growth = x.revenueGrowth >= 20 ? 'growing fast' : x.revenueGrowth >= 5 ? 'growing steadily' : 'growing slowly or shrinking';
+    const growth = x.revenueGrowth >= 20 ? 'growing fast' : x.revenueGrowth >= 5 ? 'growing steadily' : x.revenueGrowth >= 0 ? 'growing slowly' : 'shrinking';
     const price = x.pe >= 40 ? 'priced for a lot of future growth (high P/E), so expectations are high' : x.pe > 0 && x.pe <= 20 ? 'priced cheaply relative to its earnings' : 'priced around a typical level';
     out.push(`${x.name} is ${growth} (${x.revenueGrowth}%) and ${price}.`);
   }
@@ -394,7 +425,7 @@ app.post('/analyze', async (c) => {
       const fields = ['price', 'revenueGrowth', 'margin', 'pe'] as const;
       const t: Ticker = {
         symbol: s,
-        name: live.name ?? demo?.name ?? s,
+        name: demo?.name ?? shortName(s, live.name),
         price: live.price ?? demo?.price ?? 0,
         revenueGrowth: live.revenueGrowth ?? demo?.revenueGrowth ?? 0,
         margin: live.margin ?? demo?.margin ?? 0,
@@ -403,8 +434,8 @@ app.post('/analyze', async (c) => {
         bear: demo?.bear ?? [],
       };
       if (!demo) {
-        const pts = await aiPoints(t);
-        if (pts) { t.bull = pts.bull.slice(0, 3); t.bear = pts.bear.slice(0, 3); }
+        const pts = (await aiPoints(t)) ?? numberPoints(t);
+        t.bull = pts.bull.slice(0, 3); t.bear = pts.bear.slice(0, 3);
       }
       const liveFields = fields.filter((f) => live[f] !== undefined);
       return { ...t, liveFields, dataSource: liveFields.length === fields.length ? 'live' : liveFields.length ? 'partly live' : 'sample' };
