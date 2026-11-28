@@ -320,30 +320,42 @@ export function Dashboard({
     }
   });
 
+  // Polls only while the tab is visible (Chrome also counts a window covered by another app as
+  // hidden), and right away when it comes back, so a command spoken meanwhile shows up then.
   useEffect(() => {
     if (!code) return;
+    const openedAt = Date.now();
     let lastId: string | null | undefined; // undefined until the first poll
     let stopped = false;
+    let polling = false;
     const poll = async () => {
-      if (document.visibilityState !== 'visible') return;
+      if (polling || document.visibilityState !== 'visible') return;
+      polling = true;
       try {
         const res = await fetch('/api/link', { headers: { 'x-portfolio-code': code }, cache: 'no-store' });
         if (!res.ok || stopped) return;
         const { message } = (await res.json()) as { message: LinkMessage | null };
         const isNew = message && message.id !== lastId;
-        // On the first poll, only act on a command from the last few seconds (not one left over).
-        const recentEnough = lastId !== undefined || (message && Date.now() - Date.parse(message.at) < 15_000);
+        // On the first poll, skip a command left over from before this page opened.
+        const recentEnough = lastId !== undefined || (message && Date.parse(message.at) > openedAt - 15_000);
         lastId = message?.id ?? lastId ?? null;
         if (isNew && recentEnough) void applyCommand(message.command);
       } catch {
         // offline or link unavailable; try again on the next tick
+      } finally {
+        polling = false;
       }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void poll();
     };
     void poll();
     const id = setInterval(poll, 4_000);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
       clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [code]);
 

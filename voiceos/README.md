@@ -18,11 +18,13 @@ A VoiceOS plugin that answers market questions with live data from the terminal-
 You speak → VoiceOS (Agent Mode)
           → https://terminal-x26.vercel.app/api/mcp  (tools, live Yahoo Finance data)
              with "Authorization: Bearer <your link code>"
-          → Upstash Redis: "show the portfolio" for your link code
+          → Upstash Redis: "show the portfolio" for your link code (kept 10 minutes)
           → your dashboard tab polls /api/link every 4 s and switches panels
 ```
 
 VoiceOS's own AI picks a tool and speaks the answer. The web app's AI assistant isn't involved, so this works even before AI Gateway is set up.
+
+Keep the dashboard window on screen while you talk. A browser tab can't bring itself to the front, and Chrome pauses a tab that's minimized or fully covered by another window. A paused dashboard switches as soon as you bring it back (within 10 minutes), and VoiceOS is told whether a dashboard was on screen, so it can say so.
 
 ## Install (VoiceOS desktop app)
 

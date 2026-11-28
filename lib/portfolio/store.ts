@@ -4,8 +4,9 @@ import { Redis } from '@upstash/redis';
 import { CODE_PATTERN, type DashboardCommand, type Holding, type LinkMessage } from './types';
 
 // Upstash Redis (Vercel Marketplace). Keys use a hash of the link code, so the database never
-// stores the code itself. Portfolios expire a year after the last change; dashboard commands
-// from VoiceOS live for two minutes.
+// stores the code itself. Portfolios expire a year after the last change. A dashboard command
+// from VoiceOS waits ten minutes, so a dashboard behind another window catches up when it's
+// brought back; a short-lived "seen" key says whether a dashboard is on screen right now.
 
 let client: Redis | null = null;
 function redis(): Redis {
@@ -31,12 +32,29 @@ export async function writeHoldings(code: string, holdings: Holding[]): Promise<
   await redis().set(`pf:${keyFor(code)}`, value, { ex: YEAR });
 }
 
-/** Ask any dashboard open with this code to show something. */
-export async function pushCommand(code: string, command: DashboardCommand): Promise<void> {
+export const COMMAND_TTL_MINUTES = 10;
+// A dashboard polls every 4 s while its tab is visible, so no poll for 15 s means none is on screen.
+const SEEN_TTL = 15;
+
+/** Ask any dashboard open with this code to show something, and say whether one is on screen. */
+export async function pushCommand(code: string, command: DashboardCommand): Promise<{ onScreen: boolean }> {
+  const key = keyFor(code);
   const message: LinkMessage = { id: randomUUID(), at: new Date().toISOString(), command };
-  await redis().set(`link:${keyFor(code)}`, message, { ex: 120 });
+  const [, seen] = await redis()
+    .pipeline()
+    .set(`link:${key}`, message, { ex: COMMAND_TTL_MINUTES * 60 })
+    .exists(`seen:${key}`)
+    .exec<[unknown, number]>();
+  return { onScreen: seen > 0 };
 }
 
-export async function latestCommand(code: string): Promise<LinkMessage | null> {
-  return (await redis().get<LinkMessage>(`link:${keyFor(code)}`)) ?? null;
+/** A visible dashboard's poll: the latest command, and a note that this dashboard is on screen. */
+export async function pollCommand(code: string): Promise<LinkMessage | null> {
+  const key = keyFor(code);
+  const [message] = await redis()
+    .pipeline()
+    .get<LinkMessage>(`link:${key}`)
+    .set(`seen:${key}`, 1, { ex: SEEN_TTL })
+    .exec<[LinkMessage | null, unknown]>();
+  return message ?? null;
 }

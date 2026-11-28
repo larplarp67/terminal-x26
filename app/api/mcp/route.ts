@@ -13,7 +13,7 @@ import {
 import type { Quote } from '@/lib/market/types';
 import { compact, marketStateLabel, money, number, percent, timeAgo } from '@/lib/format';
 import { loadPortfolio, summarizeForModel, updateHolding } from '@/lib/portfolio/service';
-import { isValidCode, pushCommand } from '@/lib/portfolio/store';
+import { COMMAND_TTL_MINUTES, isValidCode, pushCommand } from '@/lib/portfolio/store';
 import type { DashboardCommand, PortfolioPerformance } from '@/lib/portfolio/types';
 import { clip, delta, glanceResult, toneOf, type GlanceBlock } from '@/lib/voiceos/glance';
 
@@ -60,14 +60,25 @@ function portfolioCard(title: string, p: PortfolioPerformance): GlanceBlock[] {
   ];
 }
 
-/** Best effort: the voice answer must not fail because the dashboard link did. */
-async function showOnDashboard(command: DashboardCommand) {
+const ON_SCREEN = "The student's terminal-x26 dashboard is on screen and switches to this within a few seconds.";
+const OFF_SCREEN =
+  'No terminal-x26 dashboard is on screen right now (closed, minimized or behind another window), so the screen has not ' +
+  `changed. If the student brings the terminal-x26 browser tab to the front within ${COMMAND_TTL_MINUTES} minutes, it switches to this.`;
+
+/**
+ * Best effort: the voice answer must not fail because the dashboard link did.
+ * Returns `{ dashboard }`, a sentence for the voice agent about what the screen shows, so it
+ * doesn't have to guess whether the panel opened.
+ */
+async function showOnDashboard(command: DashboardCommand): Promise<{ dashboard?: string }> {
   const code = linkCode.getStore();
-  if (!code) return;
+  if (!code) return {};
   try {
-    await pushCommand(code, command);
+    const { onScreen } = await pushCommand(code, command);
+    return { dashboard: onScreen ? ON_SCREEN : OFF_SCREEN };
   } catch (error) {
     console.error('[api/mcp] dashboard link failed', error);
+    return {};
   }
 }
 
@@ -104,7 +115,7 @@ const handler = createMcpHandler(
         inputSchema: z.object({}),
       },
       async () => {
-        const [data, news] = await Promise.all([
+        const [data, news, shown] = await Promise.all([
           getMarketOverview(),
           getNews(null, 5).catch(() => null),
           showOnDashboard({ kind: 'market' }),
@@ -112,7 +123,7 @@ const handler = createMcpHandler(
         const { label } = marketStateLabel(data.marketState);
         const main = data.indices.filter((i) => ['^GSPC', '^IXIC', '^DJI'].includes(i.symbol));
         const headlines = (news?.items ?? []).map((n) => ({ title: n.title, publisher: n.publisher, publishedAt: n.publishedAt }));
-        return glanceResult({ ...data, headlines, note: NOTE }, [
+        return glanceResult({ ...data, headlines, ...shown, note: NOTE }, [
           { type: 'header', icon: 'chart', title: 'Stock market', trailing: clip(label, 40) },
           {
             type: 'stats',
@@ -159,12 +170,12 @@ const handler = createMcpHandler(
             { type: 'header', icon: 'dollar', title: clip(`No match for ${symbol}`, 60) },
           ]);
         }
-        await showOnDashboard({ kind: 'quote', symbols: [q.symbol] });
+        const shown = await showOnDashboard({ kind: 'quote', symbols: [q.symbol] });
         const range =
           q.fiftyTwoWeekLow != null && q.fiftyTwoWeekHigh != null
             ? `${money(q.fiftyTwoWeekLow)}–${money(q.fiftyTwoWeekHigh)}`
             : null;
-        return glanceResult({ quote: q, note: NOTE }, [
+        return glanceResult({ quote: q, ...shown, note: NOTE }, [
           { type: 'header', icon: 'dollar', title: clip(q.name, 60), trailing: clip(q.symbol, 40) },
           {
             type: 'stats',
@@ -196,12 +207,12 @@ const handler = createMcpHandler(
             { type: 'header', icon: 'chart', title: clip(`No match for ${symbol}`, 60) },
           ]);
         }
-        const [data] = await Promise.all([
+        const [data, shown] = await Promise.all([
           getPriceHistory(resolved, range),
           showOnDashboard({ kind: 'history', symbol: resolved, range }),
         ]);
         const closes = data.points.map((p) => p.close);
-        return glanceResult({ ...data, points: undefined, pointCount: closes.length, note: NOTE }, [
+        return glanceResult({ ...data, points: undefined, pointCount: closes.length, ...shown, note: NOTE }, [
           { type: 'header', icon: 'chart', title: clip(data.name, 60), trailing: clip(`${data.symbol} · ${range}`, 40) },
           ...(closes.length >= 2
             ? [
@@ -236,10 +247,10 @@ const handler = createMcpHandler(
         }),
       },
       async ({ kind }) => {
-        const [data] = await Promise.all([getMovers(kind, 5), showOnDashboard({ kind: 'movers', moverKind: kind })]);
+        const [data, shown] = await Promise.all([getMovers(kind, 5), showOnDashboard({ kind: 'movers', moverKind: kind })]);
         const title = { gainers: 'Biggest gainers', losers: 'Biggest losers', most_active: 'Most traded' }[kind];
         return glanceResult(
-          { ...data, note: `${NOTE} Big one-day movers are often small, risky companies.` },
+          { ...data, ...shown, note: `${NOTE} Big one-day movers are often small, risky companies.` },
           [
             { type: 'header', icon: 'list', title: `${title} today` },
             ...(data.quotes.length ? [{ type: 'list' as const, rows: data.quotes.slice(0, 6).map(quoteRow) }] : []),
@@ -258,11 +269,11 @@ const handler = createMcpHandler(
         }),
       },
       async ({ query }) => {
-        const [data] = await Promise.all([
+        const [data, shown] = await Promise.all([
           getNews(query ?? null, 5),
           showOnDashboard({ kind: 'news', query: query?.trim() || null }),
         ]);
-        return glanceResult({ ...data, note: NOTE }, [
+        return glanceResult({ ...data, ...shown, note: NOTE }, [
           { type: 'header', icon: 'file', title: clip(query ? `News: ${query}` : 'Market news', 60) },
           ...(data.items.length
             ? [
@@ -287,9 +298,9 @@ const handler = createMcpHandler(
         inputSchema: z.object({}),
       },
       async () => {
-        const [data] = await Promise.all([getTrending(), showOnDashboard({ kind: 'trending' })]);
+        const [data, shown] = await Promise.all([getTrending(), showOnDashboard({ kind: 'trending' })]);
         return glanceResult(
-          { ...data, note: `${NOTE} Trending means popular, not a good investment.` },
+          { ...data, ...shown, note: `${NOTE} Trending means popular, not a good investment.` },
           [
             { type: 'header', icon: 'sparkle', title: 'Trending right now' },
             ...(data.quotes.length ? [{ type: 'list' as const, rows: data.quotes.slice(0, 6).map(quoteRow) }] : []),
@@ -313,8 +324,8 @@ const handler = createMcpHandler(
         if (!code) {
           return glanceResult({ error: NOT_LINKED, note: NOTE }, [{ type: 'header', icon: 'star', title: 'Link your dashboard first' }]);
         }
-        const [state] = await Promise.all([loadPortfolio(code), showOnDashboard({ kind: 'portfolio' })]);
-        const summary = summarizeForModel(state);
+        const [state, shown] = await Promise.all([loadPortfolio(code), showOnDashboard({ kind: 'portfolio' })]);
+        const summary = { ...summarizeForModel(state), ...shown };
         const p = state.performance;
         if (!p) {
           return glanceResult({ ...summary, guidance: NOTE }, [
@@ -363,7 +374,7 @@ const handler = createMcpHandler(
         if (!result.ok) {
           return glanceResult({ error: result.error }, [{ type: 'header', icon: 'star', title: clip(result.error, 60) }]);
         }
-        await showOnDashboard({ kind: 'portfolio' });
+        const shown = await showOnDashboard({ kind: 'portfolio' });
 
         const change = result.shares - result.previousShares;
         const did =
@@ -377,6 +388,7 @@ const handler = createMcpHandler(
         const summary = {
           done: `${did}. ${result.symbol} is now ${number(result.shares)} shares (was ${number(result.previousShares)}).`,
           ...summarizeForModel(result),
+          ...shown,
         };
         const p = result.performance;
         const title = result.shares === 0 || action === 'set' ? did : `${did} · ${number(result.shares)} shares`;
