@@ -213,16 +213,133 @@ async function aiVerdict(query: string, t: Ticker[], w: object): Promise<string 
   }
 }
 
+// ---------------------------------------------------------------------------
+// Conversation: greetings, "what can you do", "should I invest?"
+// ---------------------------------------------------------------------------
+type Intent = 'chat' | 'advice' | 'analysis';
+
+function detectIntent(query: string): Intent {
+  const q = query.toLowerCase().trim();
+  if (/\b(should i|is it (a )?good (time|idea)|worth (buying|investing)|buy or sell|invest in|good investment|safe to (buy|invest))\b/.test(q)) return 'advice';
+  if (/^(hi|hey|hello|yo|sup|hiya|good (morning|afternoon|evening)|thanks|thank you|ty|ok|okay|cool|nice)\b[\s!.?]*$/.test(q)) return 'chat';
+  if (/\b(what can you do|who are you|how does this work|help)\b/.test(q)) return 'chat';
+  return 'analysis';
+}
+
+// "Which one is cheaper?" with companies already on screen -> reuse them.
+const isFollowUp = (query: string, previous: string[]) =>
+  previous.length > 0 && /\b(which|cheaper|better|stronger|riskier|growth|margin|p\/?e|why|explain|them|it|one)\b/i.test(query);
+
+const chatResponse = (message: string, guidance: string[] = []) => ({
+  type: 'chat', message, guidance, tickers: [], winnerByMetric: {}, verdict: message, sources: [], dataSource: 'none',
+});
+
+const GENERAL_ADVICE =
+  "I can't tell you what to buy, but I can help you research it. Name a company or two, like \"Should I invest in Nvidia?\" or \"Compare Apple and Microsoft\", and I'll pull the live numbers and explain what they mean.";
+
+const GENERAL_CHECKLIST = [
+  'Growth: is revenue still rising, and how fast?',
+  'Profitability: how much of each sales dollar becomes profit?',
+  'Price: a high P/E means investors already expect a lot of growth.',
+  'Risk: what could go wrong (competition, debt, regulation)?',
+  'You: your time horizon, how much you can afford to lose, and diversification.',
+];
+
+function cannedChat(query: string): string {
+  const q = query.toLowerCase();
+  if (/thank/.test(q)) return 'Anytime! Ask about another stock whenever you like.';
+  if (/what can you do|who are you|how does this work|help/.test(q))
+    return 'I research stocks for you. Ask in plain English, like "Compare Nvidia and Apple" or "Summarize Tesla", and I pull live prices, growth, profit margins and P/E, then explain who looks stronger and why.';
+  if (/^(hi|hey|hello|yo|sup|hiya|good )/.test(q))
+    return 'Hi! What company are you curious about? Try "Compare Shopify and Lightspeed" or "Should I invest in Nvidia?"';
+  return "I couldn't find a company in that. Try a company name or ticker, like \"Compare Netflix and Disney\" or \"Summarize AMD\".";
+}
+
+function adviceChecklist(t: Ticker[]): string[] {
+  const out = ["This isn't a buy or sell recommendation. Here's what the numbers say to weigh:"];
+  for (const x of t) {
+    const growth = x.revenueGrowth >= 20 ? 'growing fast' : x.revenueGrowth >= 5 ? 'growing steadily' : 'growing slowly or shrinking';
+    const price = x.pe >= 40 ? 'priced for a lot of future growth (high P/E), so expectations are high' : x.pe > 0 && x.pe <= 20 ? 'priced cheaply relative to its earnings' : 'priced around a typical level';
+    out.push(`${x.name} is ${growth} (${x.revenueGrowth}%) and ${price}.`);
+  }
+  out.push('Think about your time horizon, how much you could afford to lose, and not putting everything in one stock.');
+  return out;
+}
+
+// Free-form replies from Claude when the key is set. Never gives buy/sell calls.
+async function aiChat(query: string, previous: string[]): Promise<string | null> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
+        max_tokens: 200,
+        system:
+          'You are the assistant inside "Talk to the Market", a voice stock-research app for beginner investors. ' +
+          'Reply in 1-3 friendly plain-English sentences. Never tell the user to buy or sell anything and never state specific stock figures. ' +
+          'For investing questions, explain what to look at (growth, profit margin, P/E, risks, their own time horizon) and suggest a question they can ask, ' +
+          'like "Compare Nvidia and Apple". If they greet you, greet them back and suggest an example question.',
+        messages: [{ role: 'user', content: `${query}${previous.length ? `\n(Companies currently on screen: ${previous.join(', ')})` : ''}` }],
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.content?.[0]?.text?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Look up company names we don't have in the list ("Ford", "Snowflake") on FMP. US exchanges only.
+async function searchCompanies(query: string, known: string[] = []): Promise<string[]> {
+  const SKIP = new Set(['compare', 'summarize', 'summary', 'show', 'tell', 'what', 'how', 'is', 'are', 'should', 'now', 'add', 'and',
+    'the', 'vs', 'versus', 'with', 'about', 'stock', 'stocks', 'shares', 'earnings', 'invest', 'buy', 'sell', 'latest', 'quarter',
+    'doing', 'did', 'me', 'my', 'i', 'in', 'of', 'a', 'an', 'to', 'for', 'please', 'market', 'company', 'companies', 'which', 'better', 'good', 'hi', 'hello', 'hey']);
+  // Only Capitalized words (proper nouns), so ordinary words like "market" don't match random companies.
+  const words = [...new Set((query.match(/\b[A-Z][A-Za-z.&'-]{2,}/g) ?? []).filter((w) => !SKIP.has(w.toLowerCase()) && !NAMES[w.toLowerCase()] && !known.includes(w.toUpperCase())))].slice(0, 3);
+  const found: string[] = [];
+  for (const w of words) {
+    const key = process.env.FMP_API_KEY;
+    try {
+      const res = await fetch(`${FMP}/search-name?query=${encodeURIComponent(w)}&limit=10&apikey=${key}`, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) continue;
+      const list: any[] = await res.json();
+      const hit = (Array.isArray(list) ? list : []).find((r) =>
+        /NASDAQ|NYSE|AMEX/i.test(`${r.exchange ?? ''} ${r.exchangeShortName ?? ''} ${r.exchangeFullName ?? ''}`) &&
+        String(r.name ?? '').toLowerCase().includes(w.toLowerCase()));
+      if (hit?.symbol) found.push(String(hit.symbol));
+    } catch { /* ignore */ }
+  }
+  return [...new Set(found)];
+}
+
 app.post('/analyze', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const query: string = typeof body.query === 'string' ? body.query : '';
   const previous: string[] = Array.isArray(body.previousTickers) ? body.previousTickers : [];
 
+  const liveOn = Boolean(process.env.FMP_API_KEY);
   let symbols = findTickers(query);
+  // Company names we don't know yet ("Ford", "Snowflake") -> look them up live.
+  if (liveOn) symbols = [...new Set([...symbols, ...(await searchCompanies(query, symbols))])];
+
+  const intent = detectIntent(query);
+  // Greetings, thanks, "what can you do", or nothing stock-related -> reply conversationally.
+  if (intent === 'chat' || (symbols.length === 0 && intent !== 'advice' && !isFollowUp(query, previous))) {
+    return c.json(chatResponse(await aiChat(query, previous) ?? cannedChat(query)));
+  }
+  // "Should I invest?" with no company named and nothing on screen -> general guidance.
+  if (intent === 'advice' && symbols.length === 0 && previous.length === 0) {
+    return c.json(chatResponse(await aiChat(query, previous) ?? GENERAL_ADVICE, GENERAL_CHECKLIST));
+  }
+
   // "Now add Apple" -> keep the previous comparison and add the new one.
   if (/\b(add|also|include|plus)\b/i.test(query) && previous.length) symbols = [...new Set([...previous, ...symbols])];
   if (symbols.length === 0) symbols = previous.length ? previous : ['SHOP', 'LSPD'];
-  const liveOn = Boolean(process.env.FMP_API_KEY);
   // Without live data we can only show the demo companies.
   if (!liveOn) symbols = symbols.filter((s) => DEMO[s]);
   symbols = symbols.slice(0, 4);
@@ -260,6 +377,10 @@ app.post('/analyze', async (c) => {
   const verdict = (await aiVerdict(query, tickers, winnerByMetric)) ?? templateVerdict(tickers, winnerByMetric);
 
   return c.json({
+    type: intent === 'advice' ? 'advice' : 'analysis',
+    message: null,
+    // For "should I invest in X?": what to look at, based on X's own numbers (never a buy/sell call).
+    guidance: intent === 'advice' ? adviceChecklist(tickers) : [],
     tickers,
     winnerByMetric,
     verdict,
