@@ -358,9 +358,16 @@ function analyzeChart(name: string, dates: string[], closes: number[]): ChartAna
 
   const summary: string[] = [];
   const sixM = r['6M'];
+  const recent = r['1M'];
   summary.push(
-    trend === 'uptrend' ? `${name} is in an uptrend: ${sixM !== null ? `${sign(sixM)} over 6 months, and ` : ''}trading above its 50-day average, which traders read as positive momentum.`
-    : trend === 'downtrend' ? `${name} is in a downtrend: ${sixM !== null ? `${sign(sixM)} over 6 months, and ` : ''}trading below its 50-day average, so sellers have had the upper hand.`
+    trend === 'uptrend'
+      ? (sixM !== null && sixM < 0
+        ? `${name} is recovering: still ${sign(sixM)} over 6 months, but now trading above its 50-day average, a sign buyers are coming back.`
+        : `${name} is in an uptrend: ${sixM !== null ? `${sign(sixM)} over 6 months, and ` : ''}trading above its 50-day average, which traders read as positive momentum.`)
+    : trend === 'downtrend'
+      ? (sixM !== null && sixM > 0
+        ? `${name} has turned down recently: it's still ${sign(sixM)} over 6 months, but ${recent !== null ? `${sign(recent)} in the last month and ` : ''}now trading below its 50-day average, so sellers have had the upper hand lately.`
+        : `${name} is in a downtrend: ${sixM !== null ? `${sign(sixM)} over 6 months, and ` : ''}trading below its 50-day average, so sellers have had the upper hand.`)
     : `${name} is moving sideways${sixM !== null ? ` (${sign(sixM)} over 6 months)` : ''}: no clear trend, with the price hovering around its averages.`);
   if (rsi !== null) summary.push(
     rsi >= 70 ? `It has risen fast recently (RSI ${rsi}). Above 70 is often called "overbought", meaning a pause or pullback wouldn't be surprising.`
