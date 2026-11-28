@@ -32,7 +32,18 @@ type Ticker = {
   symbol: string; name: string; price: number;
   revenueGrowth: number; margin: number; pe: number;
   bull: string[]; bear: string[];
+  stats?: Stats;
+  history?: { dates: string[]; closes: number[]; changePct: number | null };
+  chart?: ChartAnalysis;
 };
+
+// Extra key stats (all optional; shown only when the data source has them).
+type Stats = Partial<{
+  marketCap: number; changePct: number; dayLow: number; dayHigh: number; yearLow: number; yearHigh: number;
+  volume: number; avgVolume: number; grossMargin: number; operatingMargin: number; debtToEquity: number;
+  dividendYield: number; priceToSales: number; priceToBook: number; eps: number; roe: number; currentRatio: number;
+  exchange: string;
+}>;
 
 // Demo dataset: fundamentals used for the comparison. SAMPLE figures for the hackathon demo,
 // not real financials. The price gets replaced with a live quote when one can be fetched.
@@ -100,7 +111,7 @@ function numberPoints(t: Ticker): { bull: string[]; bear: string[] } {
 // LIVE fundamentals from Financial Modeling Prep (needs FMP_API_KEY in Vercel).
 // Reads price, P/E, profit margin and revenue growth from the internet on every request.
 // ---------------------------------------------------------------------------
-type Live = Partial<Pick<Ticker, 'name' | 'price' | 'revenueGrowth' | 'margin' | 'pe'>>;
+type Live = Partial<Pick<Ticker, 'name' | 'price' | 'revenueGrowth' | 'margin' | 'pe' | 'stats'>>;
 
 const FMP = 'https://financialmodelingprep.com/stable';
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -164,7 +175,25 @@ async function fmp(path: string): Promise<any> {
   }
 }
 
+// 15-minute cache so repeat questions (rehearsals, judges) don't use up the FMP daily limit.
+const CACHE_MS = 15 * 60 * 1000;
+const cache = new Map<string, { at: number; value: any }>();
+async function cached<T>(key: string, fn: () => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as T;
+  const value = await fn();
+  if (keep(value)) cache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+const pct = (v?: number) => (v === undefined ? undefined : round(v * 100));
+const r2 = (v?: number) => (v === undefined ? undefined : Math.round(v * 100) / 100);
+
 async function liveFundamentals(symbol: string): Promise<Live> {
+  return cached(`fmp:${symbol}`, () => fetchFundamentals(symbol), (v) => v.price !== undefined);
+}
+
+async function fetchFundamentals(symbol: string): Promise<Live> {
   const [quote, ratios, growth] = await Promise.all([
     fmp(`quote?symbol=${symbol}`),
     fmp(`ratios-ttm?symbol=${symbol}`),
@@ -179,7 +208,30 @@ async function liveFundamentals(symbol: string): Promise<Live> {
     // FMP returns these as decimals (0.24 = 24%)
     margin: round(margin === undefined ? undefined : margin * 100),
     revenueGrowth: round(growthPct === undefined ? undefined : growthPct * 100),
+    stats: {
+      marketCap: pick(quote, ['marketCap', 'mktCap']),
+      changePct: r2(pick(quote, ['changePercentage', 'changesPercentage', 'changePercent'])),
+      dayLow: pick(quote, ['dayLow']), dayHigh: pick(quote, ['dayHigh']),
+      yearLow: pick(quote, ['yearLow']), yearHigh: pick(quote, ['yearHigh']),
+      volume: pick(quote, ['volume']), avgVolume: pick(quote, ['avgVolume', 'averageVolume']),
+      eps: r2(pick(quote, ['eps']) ?? pick(ratios, ['netIncomePerShareTTM'])),
+      exchange: typeof quote?.exchange === 'string' ? quote.exchange : undefined,
+      grossMargin: pct(pick(ratios, ['grossProfitMarginTTM', 'grossProfitMargin'])),
+      operatingMargin: pct(pick(ratios, ['operatingProfitMarginTTM', 'operatingProfitMargin'])),
+      debtToEquity: r2(pick(ratios, ['debtToEquityRatioTTM', 'debtEquityRatioTTM', 'debtToEquityTTM'])),
+      dividendYield: (() => { const v = pick(ratios, ['dividendYieldTTM', 'dividendYield']); return v === undefined ? undefined : r2(v * 100); })(),
+      priceToSales: r2(pick(ratios, ['priceToSalesRatioTTM', 'priceToSalesTTM'])),
+      priceToBook: r2(pick(ratios, ['priceToBookRatioTTM', 'priceBookValueRatioTTM'])),
+      roe: pct(pick(ratios, ['returnOnEquityTTM'])),
+      currentRatio: r2(pick(ratios, ['currentRatioTTM'])),
+    },
   };
+}
+
+// Raw field names from FMP, to check the mapping: /api/debug/NVDA
+async function rawKeys(symbol: string) {
+  const [quote, ratios] = await Promise.all([fmp(`quote?symbol=${symbol}`), fmp(`ratios-ttm?symbol=${symbol}`)]);
+  return { quote: quote ? Object.keys(quote) : null, ratios: ratios ? Object.keys(ratios) : null };
 }
 
 // Bull/bear points for companies not in the demo list, written by Claude from the live numbers.
@@ -222,18 +274,105 @@ function findTickers(query: string): string[] {
 
 // Live price from Yahoo's public chart endpoint; falls back to the demo price if it fails.
 async function livePrice(symbol: string): Promise<number | null> {
+  return (await priceHistory(symbol))?.price ?? null;
+}
+
+// Free (no FMP requests): current price + last ~30 daily closes from Yahoo, cached 15 min.
+type History = { price: number | null; dates: string[]; closes: number[]; changePct: number | null };
+async function priceHistory(symbol: string): Promise<History | null> {
+  return cached(`yh:${symbol}`, () => fetchHistory(symbol), (v) => v !== null);
+}
+async function fetchHistory(symbol: string): Promise<History | null> {
   try {
-    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}`, {
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=6mo&interval=1d`, {
       headers: { 'user-agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return null;
     const json: any = await res.json();
-    const p = json?.chart?.result?.[0]?.meta?.regularMarketPrice;
-    return typeof p === 'number' ? p : null;
+    const r = json?.chart?.result?.[0];
+    const ts: number[] = r?.timestamp ?? [];
+    const raw: (number | null)[] = r?.indicators?.quote?.[0]?.close ?? [];
+    const dates: string[] = [], closes: number[] = [];
+    ts.forEach((t, i) => { const v = raw[i]; if (typeof v === 'number') { dates.push(new Date(t * 1000).toISOString().slice(0, 10)); closes.push(Math.round(v * 100) / 100); } });
+    const p = r?.meta?.regularMarketPrice;
+    const price = typeof p === 'number' ? p : closes.at(-1) ?? null;
+    const m = closes.slice(-22); // ~1 trading month for the sparkline
+    const changePct = m.length > 1 && price ? Math.round(((price - m[0]) / m[0]) * 1000) / 10 : null;
+    return { price, dates, closes, changePct };
   } catch {
     return null;
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Chart analysis (free: uses the Yahoo price history, no FMP requests).
+// Standard indicators computed in code + a plain-English explanation. Educational, never a buy/sell call.
+// ---------------------------------------------------------------------------
+type ChartAnalysis = {
+  dates: string[]; closes: number[]; sma20: (number | null)[]; sma50: (number | null)[];
+  trend: 'uptrend' | 'downtrend' | 'sideways';
+  returns: { '1M': number | null; '3M': number | null; '6M': number | null };
+  rsi: number | null; support: number; resistance: number;
+  volatility: number | null; maxDrawdown: number;
+  summary: string[];
+};
+
+const sma = (xs: number[], n: number) => xs.map((_, i) => (i + 1 < n ? null : Math.round((xs.slice(i + 1 - n, i + 1).reduce((a, b) => a + b, 0) / n) * 100) / 100));
+const ret = (xs: number[], back: number) => (xs.length > back ? Math.round(((xs.at(-1)! - xs[xs.length - 1 - back]) / xs[xs.length - 1 - back]) * 1000) / 10 : null);
+
+function rsi14(xs: number[]): number | null {
+  if (xs.length < 15) return null;
+  let gain = 0, loss = 0;
+  for (let i = 1; i <= 14; i++) { const d = xs[i] - xs[i - 1]; if (d > 0) gain += d; else loss -= d; }
+  gain /= 14; loss /= 14;
+  for (let i = 15; i < xs.length; i++) {
+    const d = xs[i] - xs[i - 1];
+    gain = (gain * 13 + Math.max(d, 0)) / 14;
+    loss = (loss * 13 + Math.max(-d, 0)) / 14;
+  }
+  return loss === 0 ? 100 : Math.round(100 - 100 / (1 + gain / loss));
+}
+
+function analyzeChart(name: string, dates: string[], closes: number[]): ChartAnalysis | undefined {
+  if (closes.length < 25) return undefined;
+  const price = closes.at(-1)!;
+  const s20 = sma(closes, 20), s50 = sma(closes, 50);
+  const a20 = s20.at(-1) ?? null, a50 = s50.at(-1) ?? null;
+  const trend: ChartAnalysis['trend'] =
+    a50 !== null && a20 !== null && price > a50 && a20 > a50 ? 'uptrend'
+    : a50 !== null && a20 !== null && price < a50 && a20 < a50 ? 'downtrend' : 'sideways';
+  const last30 = closes.slice(-30);
+  const support = Math.min(...last30), resistance = Math.max(...last30);
+  const daily = closes.slice(1).map((c, i) => (c - closes[i]) / closes[i]);
+  const mean = daily.reduce((a, b) => a + b, 0) / daily.length;
+  const volatility = daily.length > 10 ? Math.round(Math.sqrt(daily.reduce((a, b) => a + (b - mean) ** 2, 0) / daily.length) * Math.sqrt(252) * 100) : null;
+  let peak = closes[0], maxDrawdown = 0;
+  for (const c of closes) { peak = Math.max(peak, c); maxDrawdown = Math.min(maxDrawdown, (c - peak) / peak); }
+  maxDrawdown = Math.round(maxDrawdown * 1000) / 10;
+  const r = { '1M': ret(closes, 21), '3M': ret(closes, 63), '6M': ret(closes, closes.length - 1) };
+  const rsi = rsi14(closes);
+  const $ = (v: number) => `$${v.toFixed(2)}`;
+  const sign = (v: number) => (v >= 0 ? `up ${v}%` : `down ${Math.abs(v)}%`);
+
+  const summary: string[] = [];
+  const sixM = r['6M'];
+  summary.push(
+    trend === 'uptrend' ? `${name} is in an uptrend: ${sixM !== null ? `${sign(sixM)} over 6 months, and ` : ''}trading above its 50-day average, which traders read as positive momentum.`
+    : trend === 'downtrend' ? `${name} is in a downtrend: ${sixM !== null ? `${sign(sixM)} over 6 months, and ` : ''}trading below its 50-day average, so sellers have had the upper hand.`
+    : `${name} is moving sideways${sixM !== null ? ` (${sign(sixM)} over 6 months)` : ''}: no clear trend, with the price hovering around its averages.`);
+  if (rsi !== null) summary.push(
+    rsi >= 70 ? `It has risen fast recently (RSI ${rsi}). Above 70 is often called "overbought", meaning a pause or pullback wouldn't be surprising.`
+    : rsi <= 30 ? `It has fallen hard recently (RSI ${rsi}). Below 30 is often called "oversold", meaning selling may be running out of steam.`
+    : `Momentum is neutral (RSI ${rsi}, on a 0–100 scale where above 70 is "overbought" and below 30 "oversold").`);
+  const pos = resistance === support ? 0.5 : (price - support) / (resistance - support);
+  summary.push(`Over the last 30 trading days it ranged between ${$(support)} (support) and ${$(resistance)} (resistance); today it sits ${pos > 0.75 ? 'near the top of that range' : pos < 0.25 ? 'near the bottom of that range' : 'in the middle of that range'}.`);
+  if (volatility !== null) summary.push(volatility >= 50 ? `It's a volatile stock (about ${volatility}% annualized swings), so big daily moves are normal.` : volatility >= 25 ? `Price swings are moderate (about ${volatility}% annualized).` : `It's a relatively calm stock (about ${volatility}% annualized swings).`);
+  if (maxDrawdown < -5) summary.push(`Its biggest drop from a peak in the last 6 months was ${maxDrawdown}%.`);
+  summary.push('Charts show how the price has moved, not where it will go next.');
+
+  return { dates, closes, sma20: s20, sma50: s50, trend, returns: r, rsi, support, resistance, volatility, maxDrawdown, summary };
 }
 
 function winners(t: Ticker[]) {
@@ -418,8 +557,8 @@ app.post('/analyze', async (c) => {
 
   const results = await Promise.all(
     symbols.map(async (s) => {
-      const live: Live = liveOn ? await liveFundamentals(s) : {};
-      if (live.price === undefined) live.price = (await livePrice(s)) ?? undefined;
+      const [live, hist] = await Promise.all([liveOn ? liveFundamentals(s) : Promise.resolve({} as Live), priceHistory(s)]);
+      if (live.price === undefined && hist?.price != null) live.price = hist.price;
       const demo = DEMO[s];
       if (!demo && live.price === undefined) return null; // unknown symbol, no data at all
       const fields = ['price', 'revenueGrowth', 'margin', 'pe'] as const;
@@ -432,6 +571,9 @@ app.post('/analyze', async (c) => {
         pe: live.pe ?? demo?.pe ?? 0,
         bull: demo?.bull ?? [],
         bear: demo?.bear ?? [],
+        stats: Object.fromEntries(Object.entries(live.stats ?? {}).filter(([, v]) => v !== undefined)) as Stats,
+        history: hist && hist.closes.length > 1 ? { dates: hist.dates.slice(-22), closes: hist.closes.slice(-22), changePct: hist.changePct } : undefined,
+        chart: hist ? analyzeChart(demo?.name ?? shortName(s, live.name), hist.dates, hist.closes) : undefined,
       };
       // Demo companies with a live P/E: drop pre-written valuation opinions and use the live number instead,
       // so the card never says "priced for perfection" next to a low P/E.
@@ -551,7 +693,10 @@ app.get('/tracker', (c) => {
 // Quick check that live data works: /api/debug/NVDA
 app.get('/debug/:symbol', async (c) => {
   const s = c.req.param('symbol').toUpperCase();
-  return c.json({ hasFmpKey: Boolean(process.env.FMP_API_KEY), symbol: s, live: await liveFundamentals(s), yahooPrice: await livePrice(s) });
+  const hist = await priceHistory(s);
+  return c.json({ hasFmpKey: Boolean(process.env.FMP_API_KEY), symbol: s, live: await liveFundamentals(s),
+    yahoo: hist ? { price: hist.price, days: hist.closes.length, monthChangePct: hist.changePct } : null,
+    fmpFieldNames: c.req.query('raw') ? await rawKeys(s) : 'add ?raw=1 to list (uses 2 requests)' });
 });
 
 app.notFound((c) => c.json({ error: 'Not found', path: c.req.path }, 404));
